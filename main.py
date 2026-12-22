@@ -256,7 +256,7 @@ async def resolve_user_id(token: str, message: types.Message, mention_index: int
             logging.debug("Admin username qidiruvi bajarilmadi: %s", e)
     display_name = html.escape(token)
     raise ValueError(
-        "⚠️ <b>OGOHLANTIRISH</b>\n\n"
+        "⚠️ OGOHLANTIRISH\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🧑‍💼 Foydalanuvchi: {display_name}\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
