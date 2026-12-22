@@ -579,13 +579,16 @@ async def start_savdo(message: types.Message):
         second_id = await resolve_user_id(second_user, message, 1)
         missing_members = []
         if not await is_group_member(message.chat.id, first_id):
-            missing_members.append(f"{first_user} (ID: {first_id})")
+            missing_members.append(await get_user_info(first_id))
         if not await is_group_member(message.chat.id, second_id):
-            missing_members.append(f"{second_user} (ID: {second_id})")
+            missing_members.append(await get_user_info(second_id))
         if missing_members:
-            missing_text = "\n".join(f"• {html.escape(member)}" for member in missing_members)
             return await message.answer(
-                "⚠️ Quyidagi foydalanuvchi(lar) savdo guruhiga qo‘shilmagan:\n" + missing_text
+                "⚠️ <b>OGOHLANTIRISH</b>\n\n"
+                "➖➖➖➖➖➖➖➖➖➖➖\n\n"
+                + "\n".join(f"🧑‍💼 Foydalanuvchi: {member}" for member in missing_members)
+                + "\n\n➖➖➖➖➖➖➖➖➖➖➖\n\n"
+                "💫 Savdoda ishtirok etish uchun savdo guruhiga qo‘shilgan bo‘lish lozim."
             )
         if first_id == second_id:
             return await message.answer("Ikki xil qatnashchi kiriting.")
