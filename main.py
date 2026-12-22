@@ -742,6 +742,42 @@ async def confirm_payment(message: types.Message):
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🛍️ Mahsulotni oluvchiga o‘tkazib berishingiz mumkin va sizga {format_amount(deal['price'])} so‘m miqdorida pul o‘tkaziladi."
     )
+@dp.message(Command("cancel"))
+async def cancel_trade(message: types.Message):
+    """Savdoni bekor qiladi va faol savdoda vaqtinchalik adminlikni olib tashlaydi."""
+    if message.chat.type not in ("group", "supergroup"):
+        return await message.answer("Bu buyruqni savdo guruhida yuboring.")
+    if not message.from_user or not await is_admin_or_owner(message.chat.id, message.from_user.id):
+        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    parts = command_parts(message)
+    if len(parts) != 2 or not parts[1].lstrip("#").isdigit():
+        return await message.answer("Format: /cancel SAVDO_RAQAMI. Misol: /cancel 1")
+    trade_number = int(parts[1].lstrip("#"))
+    deal_key = (message.chat.id, trade_number)
+    deal = savdo_ma_lumotlari.get(deal_key)
+    if not deal:
+        return await message.answer(f"⚠️ SAVDO #{trade_number} TOPILMADI.")
+    if deal.get("status") in TERMINAL_TRADE_STATUSES:
+        return await message.answer(f"Savdo #{trade_number} allaqachon yopilgan: {html.escape(deal['status'])}.")
+
+    if deal.get("status") in (STATUS_PAYING, STATUS_TRADING, "Adminlikni olishda xatolik"):
+        demoted = await revoke_permissions(
+            message.chat.id, deal["oluvchi_id"], deal["sotuvchi_id"], trade_number, message
+        )
+        if not demoted:
+            deal["status"] = "Adminlikni olishda xatolik"
+            save_state()
+            return await message.answer(
+                f"⚠️ Savdo #{trade_number} bekor qilinmadi: qatnashchilardan adminlikni olishda xatolik. Bot huquqlarini tekshiring."
+            )
+
+    pending_deals.pop(deal_key, None)
+    faol_savdolar.discard(deal_key)
+    ended_deals.pop(deal_key, None)
+    deal["status"] = "Bekor qilindi"
+    save_state()
+    await message.answer(f"❌ <b>Savdo #{trade_number} bekor qilindi.</b>")
+
 # --- YORDAM KOMANDASI ---
 @dp.message(Command("help"))
 async def help_command(message: types.Message):
@@ -762,6 +798,7 @@ s - sotuvchi | o - oluvchi
 
 \U0001f3c1 <code>/end RAQAM</code> - savdoni yakunlash yoki yakunlash tasdig‘ini kutayotgan savdoni admin sifatida to‘liq yopish
 <code>/confirm</code> - chek xabariga reply qilib, savdoni SAVDODA bosqichiga o‘tkazish
+<code>/cancel RAQAM</code> - savdoni bekor qilish
 \U0001f4ca <code>/status</code> - savdolar holati
 \U0001f194 <code>/id</code> - Telegram ID
 """
