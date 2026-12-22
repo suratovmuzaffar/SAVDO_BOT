@@ -108,6 +108,8 @@ faol_savdolar = set()
 savdo_ma_lumotlari = {}
 next_trade_number = 1
 known_users = {}
+known_groups = {}
+blocked_groups = set()
 state_path = Path(__file__).resolve().parent / ".savdo_state.json"
 
 def load_state():
@@ -118,6 +120,8 @@ def load_state():
         data = json.loads(state_path.read_text(encoding="utf-8"))
         next_trade_number = int(data.get("next_trade_number", 1))
         known_users.update(data.get("known_users", {}))
+        known_groups.update({str(k): v for k, v in data.get("known_groups", {}).items()})
+        blocked_groups.update(map(int, data.get("blocked_groups", [])))
         for item in data.get("deals", []):
             deal_key = (int(item["chat_id"]), int(item["trade_number"]))
             saved_status = item.get("status", STATUS_PENDING)
@@ -172,7 +176,13 @@ def save_state():
                 "consented": list(pending_deals.get((chat_id, trade_number), set())),
                 "ended": list(ended_deals.get((chat_id, trade_number), set())),
             })
-        data = {"next_trade_number": next_trade_number, "deals": deals, "known_users": known_users}
+        data = {
+            "next_trade_number": next_trade_number,
+            "deals": deals,
+            "known_users": known_users,
+            "known_groups": known_groups,
+            "blocked_groups": list(blocked_groups),
+        }
         temp_path = state_path.with_suffix(".tmp")
         temp_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temp_path.replace(state_path)
@@ -196,6 +206,16 @@ def remember_user(chat_id: int, user: types.User):
         known_users[name_key] = first_name
         changed = True
     if changed:
+        save_state()
+
+
+def remember_group(chat: types.Chat):
+    if chat.type not in ("group", "supergroup"):
+        return
+    key = str(chat.id)
+    info = {"title": chat.title or str(chat.id), "username": chat.username}
+    if known_groups.get(key) != info:
+        known_groups[key] = info
         save_state()
 
 def command_parts(message: types.Message) -> list[str]:
@@ -573,8 +593,18 @@ async def on_trade_rating_clicked(call: types.CallbackQuery):
 async def start_savdo(message: types.Message):
     """Savdo ochib, ikki tomondan rozilik so?raydi."""
     global next_trade_number
+    if message.chat.type == "private":
+        if message.from_user and message.from_user.id in ADMINS:
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⚙️ Admin sozlamalari", callback_data="admin:home")]
+            ])
+            return await message.answer("Bot boshqaruv paneli:", reply_markup=keyboard)
+        return await message.answer("Savdo botiga xush kelibsiz. Savdoda qatnashish uchun /help buyrug‘ini yuboring.")
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Buyruqni savdo guruhida yuboring.")
+    remember_group(message.chat)
+    if message.chat.id in blocked_groups:
+        return await message.answer("⚠️ Bu guruhda yangi savdo boshlash vaqtincha o‘chirilgan.")
     if not await is_admin_or_owner(message.chat.id, message.from_user.id):
         return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
     try:
@@ -906,21 +936,128 @@ s - sotuvchi | o - oluvchi
 
 @dp.message(Command("id"))
 async def id_command(message: types.Message):
-    """Foydalanuvchiga Telegram ID sini beradi."""
+    """Show own ID, or look up a known user by reply or username."""
     if not message.from_user:
         return await message.answer("Foydalanuvchi aniqlanmadi.")
-    if message.chat.type in ("group", "supergroup") and not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
-    user = message.from_user
-    if not user:
-        return await message.answer("Foydalanuvchi aniqlanmadi. Botga shaxsiy chatda /id yuboring.")
-    remember_user(message.chat.id, user)
-    await message.answer(
-        f"🆔 Sizning Telegram ID: <code>{user.id}</code>\n"
-        "Guruhdagi sozlangan admin (ADMINS ro‘yxatidagi ID) shu ID bilan /start yuborishi mumkin."
+    target = message.reply_to_message.from_user if message.reply_to_message else None
+    parts = command_parts(message)
+    if not target and len(parts) > 1:
+        try:
+            user_id = await resolve_user_id(parts[1], message)
+        except ValueError:
+            username_key = f":{parts[1].lstrip('@').lower()}"
+            user_id = next(
+                (int(value) for key, value in known_users.items() if key.endswith(username_key)),
+                None,
+            )
+            if user_id is not None:
+                return await message.answer(f"🆔 Foydalanuvchi ID: <code>{user_id}</code>")
+            return await message.answer(
+                "Bu @username bo‘yicha ID topilmadi. Foydalanuvchi bot yoki guruhda avval ko‘ringan bo‘lishi kerak; "
+                "aks holda uning xabariga reply qiling yoki ID sini yuboring."
+            )
+        return await message.answer(f"🆔 Foydalanuvchi ID: <code>{user_id}</code>")
+    if target:
+        remember_user(message.chat.id, target)
+        return await message.answer(f"🆔 Foydalanuvchi ID: <code>{target.id}</code>")
+    remember_user(message.chat.id, message.from_user)
+    await message.answer(f"🆔 Sizning Telegram ID: <code>{message.from_user.id}</code>")
+# --- HAMMA SAVDOLAR TOPLAMI ---
+async def admin_panel_allowed(call: types.CallbackQuery) -> bool:
+    if call.message and call.message.chat.type == "private" and call.from_user.id in ADMINS:
+        return True
+    await call.answer("Bu bo‘lim faqat bot adminlari uchun.", show_alert=True)
+    return False
+
+
+async def show_admin_groups(call: types.CallbackQuery):
+    if not known_groups:
+        await call.message.edit_text("Hali guruhlar ro‘yxati yo‘q. Botni guruhga qo‘shib, u yerda biror xabar yuboring.")
+        return
+    rows = []
+    for chat_id, info in sorted(known_groups.items(), key=lambda item: item[1].get("title", "").lower()):
+        group_id = int(chat_id)
+        title = info.get("title") or chat_id
+        marker = "🚫 " if group_id in blocked_groups else "👥 "
+        rows.append([InlineKeyboardButton(text=f"{marker}{title}"[:64], callback_data=f"admin:g:{group_id}")])
+    rows.append([InlineKeyboardButton(text="⬅️ Orqaga", callback_data="admin:home")])
+    await call.message.edit_text("Qo‘shilgan guruhlar:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def show_admin_group(call: types.CallbackQuery, chat_id: int):
+    info = known_groups.get(str(chat_id))
+    if not info:
+        return await call.answer("Guruh ro‘yxatda topilmadi.", show_alert=True)
+    try:
+        bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
+        role = {"creator": "Guruh egasi", "administrator": "Administrator", "member": "A’zo", "restricted": "Cheklangan", "left": "Guruhda yo‘q", "kicked": "Guruhdan chiqarilgan"}.get(bot_member.status, bot_member.status)
+        flags = [
+            ("can_manage_chat", "Guruhni boshqarish"),
+            ("can_delete_messages", "Xabarlarni o‘chirish"),
+            ("can_restrict_members", "A’zolarni cheklash"),
+            ("can_promote_members", "Admin qo‘shish"),
+            ("can_invite_users", "A’zo taklif qilish"),
+            ("can_pin_messages", "Xabar qadash"),
+            ("can_manage_video_chats", "Video chat boshqarish"),
+            ("can_manage_topics", "Mavzularni boshqarish"),
+            ("can_change_info", "Guruh ma’lumotlarini o‘zgartirish"),
+        ]
+        permissions = "\n".join(f"{'✅' if getattr(bot_member, key, False) else '❌'} {label}" for key, label in flags)
+    except Exception as exc:
+        role = "Tekshirib bo‘lmadi"
+        permissions = f"Huquqlarni olishda xato: {html.escape(str(exc))}"
+    blocked = chat_id in blocked_groups
+    toggle_text = "✅ Blokdan ochish" if blocked else "🚫 Yangi savdoni bloklash"
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=toggle_text, callback_data=f"admin:toggle:{chat_id}")],
+        [InlineKeyboardButton(text="🚪 Guruhdan chiqish", callback_data=f"admin:leave:{chat_id}")],
+        [InlineKeyboardButton(text="⬅️ Guruhlar", callback_data="admin:groups")],
+    ])
+    await call.message.edit_text(
+        f"<b>{html.escape(info.get('title') or str(chat_id))}</b>\n"
+        f"ID: <code>{chat_id}</code>\nBot holati: <b>{html.escape(role)}</b>\n"
+        f"Yangi savdolar: {'🚫 Bloklangan' if blocked else '✅ Ochiq'}\n\n{permissions}",
+        reply_markup=keyboard,
     )
 
-# --- HAMMA SAVDOLAR TOPLAMI ---
+
+@dp.callback_query(F.data.startswith("admin:"))
+async def admin_panel_callback(call: types.CallbackQuery):
+    if not await admin_panel_allowed(call):
+        return
+    if not call.message:
+        return await call.answer("Xabar topilmadi.", show_alert=True)
+    parts = (call.data or "").split(":")
+    if parts[1] == "home":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👥 Qo‘shilgan guruhlar", callback_data="admin:groups")]
+        ])
+        await call.message.edit_text("⚙️ <b>Admin sozlamalari</b>", reply_markup=keyboard)
+    elif parts[1] == "groups":
+        await show_admin_groups(call)
+    elif len(parts) == 3 and parts[1] == "g":
+        await show_admin_group(call, int(parts[2]))
+    elif len(parts) == 3 and parts[1] == "toggle":
+        chat_id = int(parts[2])
+        if chat_id in blocked_groups:
+            blocked_groups.remove(chat_id)
+        else:
+            blocked_groups.add(chat_id)
+        save_state()
+        await show_admin_group(call, chat_id)
+    elif len(parts) == 3 and parts[1] == "leave":
+        chat_id = int(parts[2])
+        try:
+            await bot.leave_chat(chat_id)
+            known_groups.pop(str(chat_id), None)
+            blocked_groups.discard(chat_id)
+            save_state()
+            await show_admin_groups(call)
+        except Exception as exc:
+            await call.answer(f"Guruhdan chiqib bo‘lmadi: {exc}", show_alert=True)
+    await call.answer()
+
+
 @dp.message(Command("status"))
 async def status_command(message: types.Message):
     """Joriy guruhdagi kutilayotgan va faol savdolarni raqamlari bilan ko‘rsatadi."""
@@ -960,10 +1097,23 @@ async def cache_group_usernames(message: types.Message):
     """Guruhda ko‘rilgan foydalanuvchilarning @username'larini keyingi buyruqlar uchun eslab qoladi."""
     if message.chat.type not in ("group", "supergroup"):
         return
+    remember_group(message.chat)
     if message.from_user:
         remember_user(message.chat.id, message.from_user)
     for member in message.new_chat_members or []:
         remember_user(message.chat.id, member)
+
+
+@dp.my_chat_member()
+async def track_bot_group_membership(event: types.ChatMemberUpdated):
+    if event.chat.type not in ("group", "supergroup"):
+        return
+    if event.new_chat_member.status in ("left", "kicked"):
+        known_groups.pop(str(event.chat.id), None)
+        blocked_groups.discard(event.chat.id)
+        save_state()
+    else:
+        remember_group(event.chat)
 
 # --- BOTNI ISHGA TUSHIRISH ---
 async def main():
