@@ -32,11 +32,12 @@ PAYMENT_CARDS = [
     (label, number, clean_card_name(os.getenv(name_env, "")))
     for label, number_env, name_env in (
         ("Humo", "HUMO", "HUMO_NAME"),
-        ("UzCart", "UZCARD", "UZCARD_NAME"),
+        ("Uzcard", "UZCARD", "UZCARD_NAME"),
         ("Visa", "VISA", "VISA_NAME"),
     )
     if (number := os.getenv(number_env, "").strip())
 ]
+PAYMENT_PHONE = os.getenv("PAYMENT_PHONE", "").strip()
 try:
     SERVICE_FEE_PERCENT = Decimal(os.getenv("SERVICE_FEE_PERCENT", "10").strip().rstrip("%"))
     if not SERVICE_FEE_PERCENT.is_finite() or SERVICE_FEE_PERCENT < 0:
@@ -468,6 +469,7 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                     f"\U0001f4b5 Narx: {format_amount(deal['price'])} so\u2018m\n"
                     f"\U0001f4bc Xizmat haqi: {format_amount(deal['service_fee'])} so\u2018m\n"
                     f"\U0001f4b3 To\u2018lanishi kerak: {format_amount(deal['total'])} so\u2018m\n\n"
+                    "\U0001f4b3 - \U0001f4de - \U0001f3f7\ufe0f\n\n"
                     "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                     "\U0001f389 Savdo muvaffaqiyatli boshlandi!\n"
                     "\U0001f4cc Har ikki tomon <a href='https://t.me/sayyax_support/49'>qoidalariga</a> rioya qiling.",
@@ -480,10 +482,11 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                         for label, number, name in PAYMENT_CARDS
                     )
                     await call.message.answer(
-                        f"\u2728SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA\n\n"
+                        f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                         f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n\n"
                         f"{cards_text}\n\n"
+                        f"\U0001f4de {html.escape(PAYMENT_PHONE) if PAYMENT_PHONE else '-'} - \U0001f3f7\ufe0f\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                         f"\U0001f4e8 Tepadagi kartalardan biriga {format_amount(deal['total'])} so\u2018m o\u2018tkazing va to\u2018lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
                     )

@@ -11,4 +11,6 @@
 
 `.env`dagi `SERVICE_FEE_PERCENT=10` xizmat haqini 10% qilib belgilaydi. Savdo tasdiqlangach, to‘lov xabarida narx, xizmat haqi va jami summa ko‘rsatiladi.
 
+To‘lov kartalarini `.env`da sozlang: `HUMO`, `UZCARD`, `VISA` qiymatlariga karta raqamini, `HUMO_NAME`, `UZCARD_NAME`, `VISA_NAME` qiymatlariga karta egasining ismini yozing. `PAYMENT_PHONE` qiymati to‘lov xabarida ko‘rsatiladigan telefon raqamidir. Raqami bo‘sh qoldirilgan karta to‘lov xabarida chiqmaydi. Telefon va karta egasining nomi to‘lov ma’lumotlari ko‘rsatiladigan xabarda kerak bo‘lsa ko‘rinadi; savdo holati o‘zgargan xabarlarda karta raqami berilmaydi.
+
 Buyruqlarni faqat `.env`dagi `ADMINS` ishlata oladi.
