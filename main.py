@@ -28,16 +28,41 @@ if not BOT_TOKEN:
 def clean_card_name(value: str) -> str:
     return value.strip().strip("\"'* ").strip()
 
+
+async def redact_payment_message(chat_id: int, deal: dict, trade_number: int) -> None:
+    payment_message_id = deal.get("payment_message_id")
+    if not payment_message_id:
+        return
+    cards_text = "\n".join(
+        f"\U0001f4b3 <b>{html.escape(label)}:</b> \U0001f4b3 - \U0001f4de - \U0001f3f7\ufe0f"
+        for label, _, _, _ in PAYMENT_CARDS
+    )
+    try:
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=payment_message_id,
+            text=(
+                f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
+                "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
+                f"\U0001f6d2 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n\n"
+                f"{cards_text}\n\n"
+                "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
+                f"\U0001f4e8 Tepadagi kartalardan biriga {format_amount(deal['total'])} so\u2018m o\u2018tkazing "
+                "va to\u2018lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
+            ),
+        )
+    except Exception as exc:
+        logging.warning("Savdo #%s to‘lov xabarini maxfiylashtirib bo‘lmadi: %s", trade_number, exc)
+
 PAYMENT_CARDS = [
-    (label, number, clean_card_name(os.getenv(name_env, "")))
-    for label, number_env, name_env in (
-        ("Humo", "HUMO", "HUMO_NAME"),
-        ("Uzcard", "UZCARD", "UZCARD_NAME"),
-        ("Visa", "VISA", "VISA_NAME"),
+    (label, number, clean_card_name(os.getenv(name_env, "")), os.getenv(phone_env, "").strip())
+    for label, number_env, name_env, phone_env in (
+        ("Humo", "HUMO", "HUMO_NAME", "HUMO_PAYMENT_PHONE"),
+        ("Uzcard", "UZCARD", "UZCARD_NAME", "UZCARD_PAYMENT_PHONE"),
+        ("Visa", "VISA", "VISA_NAME", "VISA_PAYMENT_PHONE"),
     )
     if (number := os.getenv(number_env, "").strip())
 ]
-PAYMENT_PHONE = os.getenv("PAYMENT_PHONE", "").strip()
 try:
     SERVICE_FEE_PERCENT = Decimal(os.getenv("SERVICE_FEE_PERCENT", "10").strip().rstrip("%"))
     if not SERVICE_FEE_PERCENT.is_finite() or SERVICE_FEE_PERCENT < 0:
@@ -106,6 +131,7 @@ def load_state():
                 "status": status,
                 "created_at": float(item.get("created_at", 0)),
                 "message_id": item.get("message_id"),
+                "payment_message_id": item.get("payment_message_id"),
                 "price": item.get("price"),
                 "service_fee": item.get("service_fee"),
                 "total": item.get("total"),
@@ -138,6 +164,7 @@ def save_state():
                 "status": deal["status"],
                 "created_at": deal.get("created_at", 0),
                 "message_id": deal.get("message_id"),
+                "payment_message_id": deal.get("payment_message_id"),
                 "price": deal.get("price"),
                 "service_fee": deal.get("service_fee"),
                 "total": deal.get("total"),
@@ -469,7 +496,6 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                     f"\U0001f4b5 Narx: {format_amount(deal['price'])} so\u2018m\n"
                     f"\U0001f4bc Xizmat haqi: {format_amount(deal['service_fee'])} so\u2018m\n"
                     f"\U0001f4b3 To\u2018lanishi kerak: {format_amount(deal['total'])} so\u2018m\n\n"
-                    "\U0001f4b3 - \U0001f4de - \U0001f3f7\ufe0f\n\n"
                     "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                     "\U0001f389 Savdo muvaffaqiyatli boshlandi!\n"
                     "\U0001f4cc Har ikki tomon <a href='https://t.me/sayyax_support/49'>qoidalariga</a> rioya qiling.",
@@ -479,17 +505,19 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                     cards_text = "\n".join(
                         f"\U0001f4b3 <b>{label}:</b> <code>{html.escape(number)}</code>"
                         + (f" - <i>{html.escape(name)}</i>" if name else "")
-                        for label, number, name in PAYMENT_CARDS
+                        + (f" - {html.escape(phone)}" if phone else "")
+                        for label, number, name, phone in PAYMENT_CARDS
                     )
-                    await call.message.answer(
+                    payment_message = await call.message.answer(
                         f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                         f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n\n"
                         f"{cards_text}\n\n"
-                        f"\U0001f4de {html.escape(PAYMENT_PHONE) if PAYMENT_PHONE else '-'} - \U0001f3f7\ufe0f\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                         f"\U0001f4e8 Tepadagi kartalardan biriga {format_amount(deal['total'])} so\u2018m o\u2018tkazing va to\u2018lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
                     )
+                    deal["payment_message_id"] = payment_message.message_id
+                    save_state()
             else:
                 deal["status"] = "Adminlikda xatolik"
                 await call.message.answer(
@@ -742,6 +770,7 @@ async def end_savdo(message: types.Message):
         deal["status"] = "To‘liq yakunlandi"
         deal["ratings"] = {}
         ended_deals.pop(deal_key, None)
+        await redact_payment_message(message.chat.id, deal, trade_number)
         save_state()
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=f"⭐ {stars}", callback_data=f"savdo_rate:{trade_number}:{stars}") for stars in range(1, 6)]
@@ -780,6 +809,7 @@ async def confirm_payment(message: types.Message):
     if receipt and receipt.from_user and receipt.from_user.id != deal.get("oluvchi_id"):
         return await message.answer("⚠️ /confirm uchun oluvchining chek xabariga reply qiling.")
     deal["status"] = STATUS_TRADING
+    await redact_payment_message(chat_id, deal, trade_number)
     if receipt:
         deal["confirmed_receipt_message_id"] = receipt.message_id
     save_state()
@@ -829,6 +859,7 @@ async def cancel_trade(message: types.Message):
     faol_savdolar.discard(deal_key)
     ended_deals.pop(deal_key, None)
     deal["status"] = "Bekor qilindi"
+    await redact_payment_message(message.chat.id, deal, trade_number)
     save_state()
     if deal.get("message_id"):
         try:
