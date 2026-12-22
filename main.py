@@ -161,9 +161,9 @@ def remember_user(chat_id: int, user: types.User):
             known_users[key] = user.id
             changed = True
     name_key = f"{prefix}name:{user.id}"
-    full_name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
-    if full_name and known_users.get(name_key) != full_name:
-        known_users[name_key] = full_name
+    first_name = (user.first_name or "").strip()
+    if first_name and known_users.get(name_key) != first_name:
+        known_users[name_key] = first_name
         changed = True
     if changed:
         save_state()
@@ -337,9 +337,7 @@ async def get_user_info(user_id: int) -> str:
     if not name:
         try:
             user = await bot.get_chat(user_id)
-            name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
-            if user.username:
-                name = f"@{user.username}"
+            name = (user.first_name or "").strip()
         except Exception:
             name = None
     label = html.escape(name or "Foydalanuvchi")
