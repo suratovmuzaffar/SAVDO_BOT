@@ -13,4 +13,4 @@
 
 To‘lov kartalarini `.env`da sozlang: `HUMO`, `UZCARD`, `VISA` qiymatlariga karta raqamini, `HUMO_NAME`, `UZCARD_NAME`, `VISA_NAME` qiymatlariga karta egasining ismini yozing. Telefon raqamlarini mos ravishda `HUMO_PAYMENT_PHONE`, `UZCARD_PAYMENT_PHONE`, `VISA_PAYMENT_PHONE` qiymatlarida belgilang. Har bir karta uchun telefonni alohida ko‘rsatish mumkin. Raqami bo‘sh qoldirilgan karta to‘lov xabarida chiqmaydi. Savdo holati o‘zgarganda karta ma’lumotlari yashiriladi.
 
-Buyruqlarni faqat `.env`dagi `ADMINS` ishlata oladi.
+`/start`, `/confirm`, `/cancel`, `/end` va boshqa admin buyruqlarini `.env`dagi `ADMINS` foydalanuvchilari yoki savdo guruhining Telegram adminlari ishlata oladi. Bot ham savdo guruhida administrator bo‘lishi shart.

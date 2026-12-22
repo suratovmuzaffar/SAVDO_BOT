@@ -304,13 +304,13 @@ async def is_group_member(chat_id: int, user_id: int) -> bool:
 load_state()
 # ^ --- BOT SOZLAMMALARI --- ^
 async def is_admin_or_owner(chat_id: int, user_id: int) -> bool:
-    """Allow privileged commands only to configured admins in a group where the bot is an admin."""
-    if user_id not in ADMINS:
-        return False
+    """Allow configured admins or Telegram group admins when the bot is an admin."""
     try:
         member = await bot.get_chat_member(chat_id, user_id)
         bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-        if member.status not in ("administrator", "creator"):
+        is_configured_admin = user_id in ADMINS
+        is_group_admin = member.status in ("administrator", "creator")
+        if not is_configured_admin and not is_group_admin:
             return False
         return bot_member.status == "administrator"
     except Exception as e:
@@ -612,21 +612,27 @@ async def start_savdo(message: types.Message):
             )
         price = parse_price(args[index])
 
-        first_id = await resolve_user_id(first_user, message, 0)
-        second_id = await resolve_user_id(second_user, message, 1)
+        resolved_users = []
         missing_members = []
-        if not await is_group_member(message.chat.id, first_id):
-            missing_members.append(await get_user_info(first_id))
-        if not await is_group_member(message.chat.id, second_id):
-            missing_members.append(await get_user_info(second_id))
+        for token, mention_index in ((first_user, 0), (second_user, 1)):
+            try:
+                user_id = await resolve_user_id(token, message, mention_index)
+            except ValueError:
+                missing_members.append(html.escape(token))
+                continue
+            resolved_users.append(user_id)
+            if not await is_group_member(message.chat.id, user_id):
+                missing_members.append(await get_user_info(user_id))
         if missing_members:
             return await message.answer(
                 "⚠️ <b>OGOHLANTIRISH</b>\n\n"
                 "➖➖➖➖➖➖➖➖➖➖➖\n\n"
                 + "\n".join(f"🧑‍💼 Foydalanuvchi: {member}" for member in missing_members)
                 + "\n\n➖➖➖➖➖➖➖➖➖➖➖\n\n"
-                "💫 Savdoda ishtirok etish uchun savdo guruhiga qo‘shilgan bo‘lish lozim."
+                "💫 Savdoda ishtirok etish uchun @savdochi_robot botga /start bosishingiz "
+                "yoki ID’ingizni @sayyax_garant ga yuborishingiz lozim."
             )
+        first_id, second_id = resolved_users
         if first_id == second_id:
             return await message.answer("Ikki xil qatnashchi kiriting.")
         if first_role is None and second_role is None:
