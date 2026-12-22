@@ -19,7 +19,12 @@ from aiogram.client.default import DefaultBotProperties
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 raw_admins = os.getenv("ADMINS")
-ADMINS = list(map(int, raw_admins.split(","))) if raw_admins else []
+try:
+    ADMINS = [int(admin_id.strip()) for admin_id in raw_admins.split(",") if admin_id.strip()] if raw_admins else []
+except ValueError as exc:
+    raise RuntimeError("ADMINS qiymati vergul bilan ajratilgan Telegram ID raqamlari bo‘lishi kerak.") from exc
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN sozlanmagan. .env yoki hosting Environment Variables bo‘limiga token kiriting.")
 def clean_card_name(value: str) -> str:
     return value.strip().strip("\"'* ").strip()
 
@@ -370,15 +375,16 @@ async def timeout_cancel(chat_id: int, trade_number: int, wait_seconds: float = 
     """10 daqiqa ichida rozilik bermasa savdoni bekor qiladi"""
     await asyncio.sleep(wait_seconds)
     deal_key = (chat_id, trade_number)
-    if deal_key in pending_deals:
+    deal = savdo_ma_lumotlari.get(deal_key)
+    if deal_key in pending_deals and deal and deal.get("status") == STATUS_PENDING:
         del pending_deals[deal_key]
-        savdo_ma_lumotlari.pop(deal_key, None)
+        deal["status"] = "Bekor qilindi"
         save_state()
         await bot.send_message(
             chat_id,
             f"⏳ <b>SAVDO #{trade_number} BEKOR QILINDI</b>\n❌ 10 daqiqada ikkala tomon rozilik bermadi.")
 # --- SAVDO BOSHLANDI ROZIMISIZ TUGMASI ---
-@dp.callback_query(F.data.startswith("savdo_start"))
+@dp.callback_query(F.data.startswith("savdo_start:"))
 async def on_savdo_start_clicked(call: types.CallbackQuery):
     """ROZIMAN TUGMASI BOSILGANDA"""
     try:
@@ -395,6 +401,9 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
         deal = savdo_ma_lumotlari.get(deal_key)
         if deal_key not in pending_deals:
             await call.answer("⚠️ BU SAVDO TOPILMADI!", show_alert=True)
+            return
+        if not deal or deal.get("status") != STATUS_PENDING:
+            await call.answer("Bu savdo endi tasdiqlanmaydi.", show_alert=True)
             return
         oluvchi_id = deal["oluvchi_id"]
         sotuvchi_id = deal["sotuvchi_id"]
