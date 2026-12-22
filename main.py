@@ -254,8 +254,14 @@ async def resolve_user_id(token: str, message: types.Message, mention_index: int
                     return member.user.id
         except Exception as e:
             logging.debug("Admin username qidiruvi bajarilmadi: %s", e)
+    display_name = html.escape(token)
     raise ValueError(
-        f"{token} topilmadi. @username faqat bot guruhda avval ko?rgan foydalanuvchi uchun ishlaydi. Profil havolasi yoki ID yuboring."
+        "⚠️ <b>OGOHLANTIRISH</b>\n\n"
+        "➖➖➖➖➖➖➖➖➖➖➖\n\n"
+        f"🧑‍💼 Foydalanuvchi: {display_name}\n\n"
+        "➖➖➖➖➖➖➖➖➖➖➖\n\n"
+        "💫 Savdoda ishtirok etish uchun oldin bu bot orqali savdo qilgan bo‘lishingiz "
+        "yoki ID’ingizni @sayyax_garant ga yuborishingiz lozim."
     )
 
 async def is_group_member(chat_id: int, user_id: int) -> bool:
