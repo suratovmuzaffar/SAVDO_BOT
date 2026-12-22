@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import html
 import json
 import logging
@@ -160,6 +160,11 @@ def remember_user(chat_id: int, user: types.User):
         if known_users.get(key) != user.id:
             known_users[key] = user.id
             changed = True
+    name_key = f"{prefix}name:{user.id}"
+    full_name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
+    if full_name and known_users.get(name_key) != full_name:
+        known_users[name_key] = full_name
+        changed = True
     if changed:
         save_state()
 
@@ -326,8 +331,19 @@ async def demote_trade_user(chat_id: int, user_id: int):
         logging.error(f"ADMINLIKDAN OLISH XATOLIGI: {e}")
         return False
 async def get_user_info(user_id: int) -> str:
-    """FOYDALANUVCHI MA'LUMOTINI OLADI (faqat ID bilan)"""
-    return f"<a href='tg://user?id={user_id}'>ID: {user_id}</a>"
+    """Ismni Telegram profiliga bosiladigan havola qilib qaytaradi."""
+    prefix = f"name:{user_id}"
+    name = next((value for key, value in known_users.items() if key.endswith(prefix)), None)
+    if not name:
+        try:
+            user = await bot.get_chat(user_id)
+            name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
+            if user.username:
+                name = f"@{user.username}"
+        except Exception:
+            name = None
+    label = html.escape(name or "Foydalanuvchi")
+    return f"<a href='tg://user?id={user_id}'>{label}</a>"
 async def grant_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, trade_number: int, message: types.Message):
     """Savdo roziligi tasdiqlangach sotuvchi va oluvchiga adminlik beradi."""
     if oluvchi_id == sotuvchi_id:
@@ -411,6 +427,13 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
             await call.answer("⚠️ SIZ BU SAVDOGA TEGISHLI EMASSIZ!", show_alert=True)
             return
         remember_user(call.message.chat.id, call.from_user)
+        for participant_id in (sotuvchi_id, oluvchi_id):
+            if participant_id != user_id:
+                try:
+                    participant = await bot.get_chat_member(call.message.chat.id, participant_id)
+                    remember_user(call.message.chat.id, participant.user)
+                except Exception:
+                    pass
         if user_id in pending_deals[deal_key]:
             await call.answer("⏳ Siz allaqachon rozilik bildirgansiz.", show_alert=True)
             return
@@ -434,8 +457,8 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                 await call.message.edit_text(
                     f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
                     "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                    f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: <a href='tg://user?id={sotuvchi_id}'>ID {sotuvchi_id}</a>\n"
-                    f"\U0001f6d2 Oluvchi: <a href='tg://user?id={oluvchi_id}'>ID {oluvchi_id}</a>\n"
+                    f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: {await get_user_info(sotuvchi_id)}\n"
+                    f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n"
                     f"\U0001f4b5 Narx: {format_amount(deal['price'])} so\u2018m\n"
                     f"\U0001f4bc Xizmat haqi: {format_amount(deal['service_fee'])} so\u2018m\n"
                     f"\U0001f4b3 To\u2018lanishi kerak: {format_amount(deal['total'])} so\u2018m\n\n"
@@ -453,7 +476,7 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
                     await call.message.answer(
                         f"\u2728SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                        f"\U0001f6d2 Oluvchi: <a href='tg://user?id={oluvchi_id}'>ID {oluvchi_id}</a>\n\n"
+                        f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n\n"
                         f"{cards_text}\n\n"
                         "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
                         f"\U0001f4e8 Tepadagi kartalardan biriga {format_amount(deal['total'])} so\u2018m o\u2018tkazing va to\u2018lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
@@ -617,8 +640,8 @@ async def start_savdo(message: types.Message):
         await message.answer(
             f"\u2728 <b>SAVDO #{trade_number} \U0001f535 TASDIQLASHDA</b>\n\n"
             "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-            f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: <a href='tg://user?id={seller_id}'>ID {seller_id}</a>\n"
-            f"\U0001f6d2 Oluvchi: <a href='tg://user?id={buyer_id}'>ID {buyer_id}</a>\n"
+            f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: {await get_user_info(seller_id)}\n"
+            f"\U0001f6d2 Oluvchi: {await get_user_info(buyer_id)}\n"
             f"\U0001f4b5 Narx: {format_amount(price)} so\u2018m\n"
             f"\U0001f4bc Xizmat haqi: {format_amount(service_fee)} so\u2018m\n"
             f"\U0001f4b3 Jami to\u2018lov: {format_amount(total)} so\u2018m\n\n"
@@ -683,8 +706,8 @@ async def end_savdo(message: types.Message):
         await message.answer(
             f"✨ <b>SAVDO #{trade_number} 🔴 YAKUNLASHDA</b>\n\n"
             "➖➖➖➖➖➖➖➖➖➖➖\n\n"
-            f"🧑‍💼 Sotuvchi: <a href='tg://user?id={sotuvchi_id}'>ID {sotuvchi_id}</a>\n"
-            f"🛒 Oluvchi: <a href='tg://user?id={oluvchi_id}'>ID {oluvchi_id}</a>\n\n"
+            f"🧑‍💼 Sotuvchi: {await get_user_info(sotuvchi_id)}\n"
+            f"🛒 Oluvchi: {await get_user_info(oluvchi_id)}\n\n"
             "➖➖➖➖➖➖➖➖➖➖➖\n\n"
             "💫 Savdoni baholang (1–5 yulduz). Har bir ishtirokchi bir marta baholaydi:",
             reply_markup=keyboard,
@@ -735,10 +758,15 @@ async def confirm_payment(message: types.Message):
     deal["confirmed_receipt_message_id"] = receipt.message_id
     save_state()
     seller_id = deal["sotuvchi_id"]
+    try:
+        seller_user = await bot.get_chat_member(message.chat.id, seller_id)
+        remember_user(message.chat.id, seller_user.user)
+    except Exception:
+        pass
     await message.answer(
         f"✨ <b>SAVDO #{trade_number} 🟡 SAVDODA</b>\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
-        f"🧑‍💼 Sotuvchi: <a href='tg://user?id={seller_id}'>ID {seller_id}</a>\n\n"
+        f"🧑‍💼 Sotuvchi: {await get_user_info(seller_id)}\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🛍️ Mahsulotni oluvchiga o‘tkazib berishingiz mumkin va sizga {format_amount(deal['price'])} so‘m miqdorida pul o‘tkaziladi."
     )
@@ -848,8 +876,8 @@ async def status_command(message: types.Message):
         rows.append(
             f"\u2728 <b>Savdo #{trade_number}</b> - {html.escape(status_label)}\n"
             f"\U0001f552 Boshlangan: <code>{started_at}</code>\n"
-            f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: <a href='tg://user?id={seller}'>ID {seller}</a>\n"
-            f"\U0001f6d2 Oluvchi: <a href='tg://user?id={buyer}'>ID {buyer}</a>"
+            f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: {await get_user_info(seller)}\n"
+            f"\U0001f6d2 Oluvchi: {await get_user_info(buyer)}"
         )
     if not rows:
         return await message.answer("📭 Bu guruhda kutilayotgan yoki faol savdo yo‘q.")
