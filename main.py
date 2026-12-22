@@ -324,15 +324,18 @@ async def is_group_member(chat_id: int, user_id: int) -> bool:
 load_state()
 # ^ --- BOT SOZLAMMALARI --- ^
 async def is_admin_or_owner(chat_id: int, user_id: int) -> bool:
-    """Allow configured admins or Telegram group admins when the bot is an admin."""
+    """Allow global bot admins, or group admins who can promote; bot needs promotion rights too."""
     try:
         member = await bot.get_chat_member(chat_id, user_id)
         bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-        is_configured_admin = user_id in ADMINS
-        is_group_admin = member.status in ("administrator", "creator")
-        if not is_configured_admin and not is_group_admin:
+        is_global_bot_admin = user_id in ADMINS
+        is_group_admin_with_promotion = (
+            member.status == "creator"
+            or (member.status == "administrator" and getattr(member, "can_promote_members", False))
+        )
+        if not is_global_bot_admin and not is_group_admin_with_promotion:
             return False
-        return bot_member.status == "administrator"
+        return bot_member.status == "administrator" and getattr(bot_member, "can_promote_members", False)
     except Exception as e:
         logging.warning("Admin huquqi tekshirilmadi (chat=%s user=%s): %s", chat_id, user_id, e)
         return False
