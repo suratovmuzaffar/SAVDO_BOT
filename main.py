@@ -78,9 +78,8 @@ except InvalidOperation:
 
 def parse_price(value: str) -> int:
     value = re.sub(r"\s+", " ", value).strip()
-    value = re.sub(r"\s*(?:so['‘’ʻʼ`]?m|som|uzs)\.?$", "", value, flags=re.IGNORECASE).strip()
     if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?P<sep>[., ])[0-9]{3}(?:(?P=sep)[0-9]{3})*)", value):
-        raise ValueError("Summani 100000, 100.000 yoki 100 000 ko‘rinishida kiriting.")
+        raise ValueError("Faqat son kiriting: 100000, 100.000 yoki 100 000. Harf va boshqa matn qabul qilinmaydi.")
     amount = int(re.sub(r"[., ]", "", value))
     if amount <= 0:
         raise ValueError("Narx noldan katta bo‘lishi kerak.")
@@ -105,6 +104,13 @@ STATUS_PAYING = "To\u2018lanmoqda"
 STATUS_TRADING = "Savdoda"
 TERMINAL_TRADE_STATUSES = {"Bekor qilindi", "Yakunlandi", "To‘liq yakunlandi"}
 TASHKENT_TZ = timezone(timedelta(hours=5))
+TRADE_ADMIN_FLAGS = (
+    "is_anonymous", "can_manage_chat", "can_delete_messages", "can_manage_video_chats",
+    "can_restrict_members", "can_promote_members", "can_change_info", "can_invite_users",
+    "can_post_stories", "can_edit_stories", "can_delete_stories", "can_post_messages",
+    "can_edit_messages", "can_pin_messages", "can_manage_topics", "can_manage_direct_messages",
+    "can_manage_tags", "can_send_welcome_messages",
+)
 bot = Bot(token=BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher(storage=MemoryStorage())
@@ -204,6 +210,7 @@ def load_state():
                 "invite_token": item.get("invite_token"),
                 "admin_tracking": bool(item.get("admin_tracking", False)),
                 "temporary_admins": list(map(int, item.get("temporary_admins", []))),
+                "preserved_admins": list(map(int, item.get("preserved_admins", []))),
                 "confirmed_receipt_message_id": item.get("confirmed_receipt_message_id"),
                 "confirmed_by": item.get("confirmed_by"),
                 "confirmed_at": item.get("confirmed_at"),
@@ -248,6 +255,7 @@ def save_state():
                 "invite_token": deal.get("invite_token"),
                 "admin_tracking": deal.get("admin_tracking", False),
                 "temporary_admins": deal.get("temporary_admins", []),
+                "preserved_admins": deal.get("preserved_admins", []),
                 "confirmed_receipt_message_id": deal.get("confirmed_receipt_message_id"),
                 "confirmed_by": deal.get("confirmed_by"),
                 "confirmed_at": deal.get("confirmed_at"),
@@ -438,20 +446,12 @@ async def promote_trade_user(chat_id: int, user_id: int, custom_title: str):
     """Savdo qatnashchisiga faqat adminlik maqomini beradi, qo‘shimcha huquqlarsiz."""
     promoted = False
     try:
-        await bot.promote_chat_member(
+        from aiogram.methods import PromoteChatMember
+        await bot(PromoteChatMember(
             chat_id=chat_id,
             user_id=user_id,
-            is_anonymous=False,
-            can_manage_chat=True,
-            can_delete_messages=False,
-            can_manage_video_chats=False,
-            can_restrict_members=False,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=False,
-            can_pin_messages=False,
-            can_manage_topics=False,
-        )
+            **{flag: flag == "can_manage_chat" for flag in TRADE_ADMIN_FLAGS},
+        ))
         promoted = True
         await bot.set_chat_administrator_custom_title(
             chat_id=chat_id,
@@ -475,21 +475,25 @@ async def demote_trade_user(chat_id: int, user_id: int):
         if member.status == "creator" or not getattr(member, "can_be_edited", False):
             logging.warning("Bot bu qatnashchining adminligini o‘zgartira olmaydi (chat=%s user=%s)", chat_id, user_id)
             return False
-        await bot.promote_chat_member(
+        try:
+            await bot.set_chat_administrator_custom_title(chat_id, user_id, custom_title="")
+        except Exception as exc:
+            # Unvonni tahrirlash xatosi adminlikni olishga to‘sqinlik qilmasin.
+            logging.warning("Savdo unvonini oldindan tozalab bo‘lmadi (chat=%s user=%s): %s", chat_id, user_id, exc)
+        from aiogram.methods import PromoteChatMember
+        await bot(PromoteChatMember(
             chat_id=chat_id,
             user_id=user_id,
-            is_anonymous=False,
-            can_manage_chat=False,
-            can_delete_messages=False,
-            can_manage_video_chats=False,
-            can_restrict_members=False,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=False,
-            can_pin_messages=False,
-            can_manage_topics=False,
-        )
-        return True
+            **dict.fromkeys(TRADE_ADMIN_FLAGS, False),
+        ))
+        for attempt in range(3):
+            current = await bot.get_chat_member(chat_id, user_id)
+            if current.status not in ("administrator", "creator"):
+                return True
+            if attempt < 2:
+                await asyncio.sleep(0.15)
+        logging.error("Telegram so‘rovidan keyin ham adminlik qolgan (chat=%s user=%s)", chat_id, user_id)
+        return False
     except Exception as e:
         logging.error(f"ADMINLIKDAN OLISH XATOLIGI: {e}")
         return False
@@ -513,17 +517,20 @@ async def grant_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tra
     if deal is None:
         return False
     planned = []
+    preserved = set(deal.get("preserved_admins", []))
     for user_id, title in ((oluvchi_id, f"OLUVCHI #{trade_number}"), (sotuvchi_id, f"SOTUVCHI #{trade_number}")):
         member = await bot.get_chat_member(chat_id, user_id)
         if member.status in ("creator", "administrator"):
             # Doimiy administratorning huquqlari va unvoniga tegmaymiz.
+            if user_id not in deal.get("temporary_admins", []):
+                preserved.add(user_id)
             continue
         if member.status in ("left", "kicked") or (member.status == "restricted" and not getattr(member, "is_member", False)):
             return False
         planned.append((user_id, title))
     managed = set(deal.get("temporary_admins", []))
     managed.update(user_id for user_id, _ in planned)
-    deal.update(admin_tracking=True, temporary_admins=sorted(managed))
+    deal.update(admin_tracking=True, temporary_admins=sorted(managed), preserved_admins=sorted(preserved))
     if not save_state():
         return False
     for user_id, title in planned:
@@ -537,25 +544,51 @@ async def grant_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tra
             save_state()
             return False
     return True
-# --- YANGI FUNKSIYA: FOYDALANUVCHILARNI MUTE QILISH ---
-async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, trade_number: int, message: types.Message):
+async def collect_trade_admins(chat_id: int, trade_number: int, deal: dict) -> set[int]:
+    """Yozuvdagi yoki aynan shu savdo unvoni bilan qolgan vaqtinchalik adminlarni topadi."""
+    managed = set(map(int, deal.get("temporary_admins", [])))
+    preserved = set(map(int, deal.get("preserved_admins", [])))
+    for user_id, title in (
+        (deal["oluvchi_id"], f"OLUVCHI #{trade_number}"),
+        (deal["sotuvchi_id"], f"SOTUVCHI #{trade_number}"),
+    ):
+        if user_id in preserved:
+            managed.discard(user_id)
+            continue
+        other_active = any(
+            key[0] == chat_id and key[1] != trade_number
+            and other.get("status") not in TERMINAL_TRADE_STATUSES
+            and user_id in (other.get("oluvchi_id"), other.get("sotuvchi_id"))
+            for key, other in savdo_ma_lumotlari.items()
+        )
+        if other_active:
+            managed.discard(user_id)
+            continue
+        member = await bot.get_chat_member(chat_id, user_id)
+        if member.status == "creator":
+            managed.discard(user_id)
+            continue
+        if (member.status == "administrator" and getattr(member, "can_be_edited", False)
+                and getattr(member, "custom_title", None) == title
+                and not getattr(member, "can_promote_members", False)):
+            managed.add(user_id)
+    return managed
+
+
+async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, trade_number: int, message: types.Message | None):
     """OLUVCHI VA SOTUVCHIDAN ADMINLIK OLINDI VA ADMINLARGA XABAR YUBORILDI"""
     oluvchi_info = await get_user_info(oluvchi_id)
     sotuvchi_info = await get_user_info(sotuvchi_id)
     deal = savdo_ma_lumotlari[(chat_id, trade_number)]
-    managed = set(deal.get("temporary_admins", []))
-    if not deal.get("admin_tracking"):
-        # Eski yozuvlarda faqat bot o‘zgartira oladigan savdo unvonli adminlar olinadi.
-        for user_id, title in ((oluvchi_id, f"OLUVCHI #{trade_number}"), (sotuvchi_id, f"SOTUVCHI #{trade_number}")):
-            try:
-                member = await bot.get_chat_member(chat_id, user_id)
-                if (member.status == "administrator" and getattr(member, "can_be_edited", False)
-                        and getattr(member, "custom_title", None) == title
-                        and not getattr(member, "can_promote_members", False)):
-                    managed.add(user_id)
-            except Exception as exc:
-                logging.warning("Eski savdo adminligi tekshirilmadi: %s", exc)
-                return False
+    try:
+        managed = await collect_trade_admins(chat_id, trade_number, deal)
+    except Exception as exc:
+        logging.warning("Savdo adminligi tekshirilmadi (chat=%s trade=%s): %s", chat_id, trade_number, exc)
+        return False
+    # Unvonni tozalashdan oldin topilgan huquqlar saqlansin: uzilishdan keyin ham qayta olinadi.
+    deal.update(admin_tracking=True, temporary_admins=sorted(managed))
+    if not save_state():
+        return False
     owned = set(managed)
     oluvchi_success = oluvchi_id not in managed or await demote_trade_user(chat_id, oluvchi_id)
     sotuvchi_success = sotuvchi_id not in managed or await demote_trade_user(chat_id, sotuvchi_id)
@@ -564,7 +597,7 @@ async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tr
     if sotuvchi_success:
         managed.discard(sotuvchi_id)
     deal.update(admin_tracking=True, temporary_admins=sorted(managed))
-    save_state()
+    saved = save_state()
     text = f"⬇️ <b>SAVDO #{trade_number}: ADMINLIK HOLATI</b>\n\n"
     if oluvchi_success:
         text += (
@@ -585,7 +618,21 @@ async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tr
             await bot.send_message(admin_id, text)
         except Exception as e:
             logging.warning(f"Admin ID {admin_id} ga xabar yuborilmadi: {e}")
-    return oluvchi_success and sotuvchi_success
+    return oluvchi_success and sotuvchi_success and saved
+
+
+async def repair_finished_trade_admins():
+    """Restartda oldingi yakunlangan savdolardan qolgan vaqtinchalik huquqlarni tekshiradi."""
+    for (chat_id, trade_number), deal in list(savdo_ma_lumotlari.items()):
+        if chat_id not in allowed_groups or deal.get("status") not in TERMINAL_TRADE_STATUSES:
+            continue
+        async with group_locks.setdefault(chat_id, asyncio.Lock()):
+            try:
+                managed = await collect_trade_admins(chat_id, trade_number, deal)
+                if managed:
+                    await revoke_permissions(chat_id, deal["oluvchi_id"], deal["sotuvchi_id"], trade_number, None)
+            except Exception as exc:
+                logging.warning("Eski savdo huquqlarini tozalash bajarilmadi (chat=%s trade=%s): %s", chat_id, trade_number, exc)
 # --- SAVDONI BEKOR QILISH ---
 async def timeout_cancel(chat_id: int, trade_number: int, wait_seconds: float = 600):
     """10 daqiqa ichida rozilik bermasa savdoni bekor qiladi"""
@@ -638,7 +685,7 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
         await bot.send_message(chat_id, "⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /tugatish orqali xatoli savdoni yopishi mumkin.")
         return
     text = (
-        f"✨ <b>SAVDO #{trade_number} 🔵 TASDIQLASHDA</b>\n\n"
+        f"✨ <b>SAVDO #{trade_number} 🔵 BOSHLASHDA</b>\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🧑‍💼 Sotuvchi: {await get_user_info(deal['sotuvchi_id'])}\n"
         f"🛒 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n"
@@ -860,6 +907,7 @@ async def create_trade(
         "created_by": actor_id, "requires_consent": False,
         "invite_token": invite_token,
         "admin_tracking": True, "temporary_admins": [],
+        "preserved_admins": [],
     }
     previous_invite = None
     if invite_token:
@@ -1574,6 +1622,10 @@ def resolve_trade_command_target(message: types.Message, command: str, allowed_s
         paying = [(key, deal) for key, deal in candidates if deal.get("status") == STATUS_PAYING]
         active = [(key, deal) for key, deal in candidates if deal.get("status") not in TERMINAL_TRADE_STATUSES]
         candidates = paying or active or candidates
+    if command == "tugatish" and not exact:
+        active = [(key, deal) for key, deal in candidates if deal.get("status") not in TERMINAL_TRADE_STATUSES]
+        if active or (number is None and replied_message_id is None):
+            candidates = active
     if not candidates:
         return None
     if len(candidates) > 1:
@@ -1590,7 +1642,7 @@ async def end_savdo(message: types.Message):
         return
     try:
         match = resolve_trade_command_target(
-            message, "tugatish", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
+            message, "tugatish", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"} | TERMINAL_TRADE_STATUSES
         )
         if not match:
             return await message.answer("Mos faol savdo topilmadi. Savdo raqamini kiriting yoki qatnashchining xabariga reply qiling.")
@@ -1611,7 +1663,10 @@ async def end_savdo(message: types.Message):
             )
             return
         if deal["status"] in TERMINAL_TRADE_STATUSES:
-            return await message.answer(f"✅ SAVDO #{trade_number} allaqachon yakunlangan.")
+            cleaned = await revoke_permissions(message.chat.id, deal["oluvchi_id"], deal["sotuvchi_id"], trade_number, message)
+            if not cleaned:
+                return await message.answer(f"⚠️ SAVDO #{trade_number}: vaqtinchalik adminlikni olib bo‘lmadi. Bot huquqlarini tekshirib, /tugatish {trade_number} ni qayta yuboring.")
+            return await message.answer(f"✅ SAVDO #{trade_number} yakunlangan. Vaqtinchalik adminlik va unvonlar tekshirilib, tozalandi.")
         if deal["status"] not in (STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"):
             return await message.answer(f"⚠️ SAVDO #{trade_number} faol emas (holati: {deal['status']}).")
         sotuvchi_id = deal["sotuvchi_id"]
@@ -1766,7 +1821,6 @@ Quyidagi boshqaruv buyruqlari faqat adminlar uchun:
 ID o‘rniga savdo raqami yoki qatnashchi Telegram IDsini yozing.
 Yoki qatnashchi/chek/savdo xabariga reply qilib buyruq yuboring.
 \U0001f4ca <code>/holat</code> - savdolar holati
-\U0001f194 <code>/id</code> - Telegram ID
 <code>/yordam</code> - qo‘llanma
 Shaxsiy chatdagi <code>/bekor</code> faqat o‘z shaklingiz yoki hali boshlanmagan taklifingizni bekor qiladi.
 """
@@ -1774,34 +1828,6 @@ Shaxsiy chatdagi <code>/bekor</code> faqat o‘z shaklingiz yoki hali boshlanmag
         help_text = help_text.split("Guruhda quyidagi buyruq", 1)[0]
     await message.answer(help_text)
 
-@dp.message(Command("id"))
-async def id_command(message: types.Message):
-    """Show own ID, or look up a known user by reply or username."""
-    if not await require_bot_admin(message):
-        return
-    target = message.reply_to_message.from_user if message.reply_to_message else None
-    parts = command_parts(message)
-    if not target and len(parts) > 1:
-        try:
-            user_id = await resolve_user_id(parts[1], message)
-        except ValueError:
-            username_key = f":{parts[1].lstrip('@').lower()}"
-            user_id = next(
-                (int(value) for key, value in known_users.items() if key.endswith(username_key)),
-                None,
-            )
-            if user_id is not None:
-                return await message.answer(f"🆔 Foydalanuvchi ID: <code>{user_id}</code>")
-            return await message.answer(
-                "Bu @username bo‘yicha ID topilmadi. Foydalanuvchi bot yoki guruhda avval ko‘ringan bo‘lishi kerak; "
-                "aks holda uning xabariga reply qiling yoki ID sini yuboring."
-            )
-        return await message.answer(f"🆔 Foydalanuvchi ID: <code>{user_id}</code>")
-    if target:
-        remember_user(message.chat.id, target)
-        return await message.answer(f"🆔 Foydalanuvchi ID: <code>{target.id}</code>")
-    remember_user(message.chat.id, message.from_user)
-    await message.answer(f"🆔 Sizning Telegram ID: <code>{message.from_user.id}</code>")
 # --- HAMMA SAVDOLAR TOPLAMI ---
 async def admin_panel_allowed(call: types.CallbackQuery) -> bool:
     if call.message and call.message.chat.type == "private" and call.from_user.id in ADMINS:
@@ -1884,6 +1910,7 @@ async def main():
     logging.basicConfig(level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     logging.info("BOT ISHGA TUSHMOQDA...")
+    await repair_finished_trade_admins()
     for (chat_id, trade_number), deal in list(savdo_ma_lumotlari.items()):
         if chat_id in allowed_groups and deal["status"] == STATUS_PENDING:
             elapsed = time.time() - deal.get("created_at", time.time())

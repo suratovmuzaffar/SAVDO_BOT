@@ -2,7 +2,7 @@
 
 - `/boshlash OLUVCHI_ID SOTUVCHI_ID NARX` — birinchi ID doim oluvchi, ikkinchi ID sotuvchi. `o/s` belgilari ishlatilmaydi. Misol: `/boshlash 123456789 987654321 100000`.
 - `/yordam` — qo‘llanma. `/holat` — savdolar holati.
-- Narxni `100000`, `100.000`, `100,000` yoki shaxsiy chatda `100 000 so‘m` ko‘rinishida kiriting. Barchasi `100 000 so‘m` sifatida ko‘rsatiladi. Narx musbat butun so‘m bo‘lishi kerak; `1` so‘m ham qabul qilinadi.
+- Narxni faqat son bilan: `100000`, `100.000`, `100,000` yoki `100 000` ko‘rinishida kiriting. Harf, `so‘m`, `UZS` va boshqa matn qabul qilinmaydi. Natija `100 000 so‘m` sifatida ko‘rsatiladi. Narx musbat butun so‘m bo‘lishi kerak; `1` so‘m ham qabul qilinadi.
 - Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/boshlash` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/boshlash USER USER NARX` orqali savdo ochish faqat adminlar uchun.
 - Guruhdagi savdo va boshqaruv buyruqlarini faqat `.env`dagi `ADMINS` ishlatadi. Guruh egasi yoki boshqa Telegram admini bo‘lishning o‘zi ruxsat bermaydi. To‘lov tasdig‘i uchun `/tushdi` alohida bajariladi.
 - `/holat` - savdo holati va boshlangan sana/vaqt.
@@ -11,7 +11,6 @@
 - `/tushdi [ID]` yoki qatnashchi/chek/savdo xabariga reply qilib `/tushdi` — faqat to‘lov bosqichida ishlaydi va savdoni `SAVDODA` bosqichiga o‘tkazadi.
 - `ID` savdo raqami yoki qatnashchining Telegram IDsi bo‘lishi mumkin. Bir xil son ikkala ma’noga mos kelsa, savdo raqami ustun. `#RAQAM` faqat savdo raqamini bildiradi. Guruhda bitta mos faol savdo bo‘lsa IDni yozmaslik ham mumkin; bir nechta mos savdo bo‘lsa bot aniqlik so‘raydi.
 - `/tushdi`dan keyin `/tushmadi` ishlamaydi. Xatoli savdoda adminlikni olishni qayta urinish uchun `/tugatish ID` ishlatiladi. Inglizcha boshqaruv aliaslari ham shu cheklovlarga bo‘ysunadi.
-- `/id` - faqat bot adminlari uchun: o‘z ID sini ko‘rsatadi; `/id @username` yoki foydalanuvchi xabariga reply qilib `/id` - bot taniydigan foydalanuvchining ID sini chiqaradi.
 - Shaxsiy chatdagi `/boshlash` oddiy foydalanuvchiga `🛍 Savdo boshlash` tugmasini chiqaradi. `.env`dagi `ADMINS` uchun qo‘shimcha `🛍 Savdo boshlash (Admin)` va `⚙️ Admin sozlamalari` tugmalari bor.
 
 ## Shaxsiy chatda savdo ochish
@@ -47,7 +46,7 @@ Bir odam ikkala rolni egallay olmaydi va band rolga boshqa odam qo‘shila olmay
 
 ## Boshqaruv ruxsatlari
 
-Yagona boshqaruv ruxsati `.env`dagi `ADMINS` ro‘yxatidir. Telegram guruhidagi `creator`, `administrator` maqomi yoki `can_promote_members` huquqi botni boshqarishga ruxsat bermaydi. `.env`dagi admin guruhda oddiy a’zo bo‘lsa ham `/boshlash ...`, `/tushdi`, `/tugatish`, `/tushmadi`, `/holat`, `/id` va guruhdagi `/yordam` buyruqlarini ishlata oladi. Anonim guruh nomidan yuborilgan buyruqning haqiqiy egasini tekshirib bo‘lmagani uchun admin buyruqlarini shaxsiy profilingiz nomidan yuboring.
+Yagona boshqaruv ruxsati `.env`dagi `ADMINS` ro‘yxatidir. Telegram guruhidagi `creator`, `administrator` maqomi yoki `can_promote_members` huquqi botni boshqarishga ruxsat bermaydi. `.env`dagi admin guruhda oddiy a’zo bo‘lsa ham `/boshlash ...`, `/tushdi`, `/tugatish`, `/tushmadi`, `/holat` va guruhdagi `/yordam` buyruqlarini ishlata oladi. Anonim guruh nomidan yuborilgan buyruqning haqiqiy egasini tekshirib bo‘lmagani uchun admin buyruqlarini shaxsiy profilingiz nomidan yuboring.
 
 Botning o‘z Telegram huquqlari alohida tekshiriladi. Qatnashchiga vaqtinchalik adminlik berish va uni qaytarib olish uchun bot guruhda admin va `can_promote_members` huquqiga ega bo‘lishi kerak. Bot huquqi yetishmasa, xabar aynan botning huquqiga tegishli bo‘ladi. `.env`dagi adminning Telegram admini emasligi sabab boshqaruv rad etilmaydi.
 
@@ -56,6 +55,8 @@ Savdo qatnashchisi avvaldan guruh administratori yoki egasi bo‘lsa, uning huqu
 Oddiy foydalanuvchi shaxsiy `/boshlash`, `/yordam`, o‘z shakli yoki hali ishlatilmagan taklifini `/bekor` qilish hamda odatiy savdo havolalari bilan ishlashni davom ettiradi. Bu amallar unga boshqalarning savdosini boshqarish ruxsatini bermaydi.
 
 ## Savdoga guruh qo‘shish
+
+Savdo yakunlanganda bot bergan vaqtinchalik adminlik va `OLUVCHI #...` / `SOTUVCHI #...` unvonlari tozalanadi, natija Telegram orqali qayta tekshiriladi. Avvaldan mavjud doimiy adminlarning huquqlari va unvonlari saqlanadi. Tozalash bajarilmasa, bot xatolikni bildiradi va qayta urinish uchun yozuvni saqlaydi. Bot huquqlarini tiklab, `/tugatish SAVDO_RAQAMI` yuboring; bu buyruq oldin yakunlangan savdodan qolgan adminlikni ham tekshiradi va baholarni o‘chirmaydi. Restartda ruxsatli guruhlardagi yakunlangan savdolardan qolgan vaqtinchalik adminlik avtomatik tekshiriladi.
 
 1. Botni kerakli guruhga admin qilib qo‘shing va `can_promote_members` (admin qo‘shish) huquqini bering.
 2. Botga shaxsiy chatda `/boshlash` yuboring → `⚙️ Admin sozlamalari` → `👥 Ruxsat berilgan guruhlar` → `+ Guruh qo‘shish`.

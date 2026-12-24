@@ -137,7 +137,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row[0].text for row in self.replies()[-1].reply_markup.keyboard], [self.app.TRADE_START])
 
     async def test_unapproved_group_commands_and_messages_are_completely_silent(self):
-        for command in ("/start", "/id", "/yordam", "/holat", "/tushdi", "/tugatish", "/tushmadi", "salom"):
+        for command in ("/start", "/yordam", "/holat", "/tushdi", "/tugatish", "/tushmadi", "salom"):
             await self.send(command, chat_id=self.session.group.id)
         self.assertEqual(self.session.calls, [])
         self.assertEqual(self.app.known_groups, {})
@@ -167,7 +167,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.ADMIN_GROUPS)
         labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
         self.assertEqual(labels, [self.app.ADMIN_ADD_GROUP, self.app.ADMIN_BACK])
-        await self.send("/id", chat_id=self.session.group.id)
+        await self.send("/holat", chat_id=self.session.group.id)
         self.assertEqual(len(self.replies()), 1)
 
     async def test_manual_add_persists_and_enables_group_commands(self):
@@ -178,8 +178,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["allowed_groups"], [group_id])
         labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
         self.assertEqual(labels[-2:], [self.app.ADMIN_ADD_GROUP, self.app.ADMIN_BACK])
-        await self.send("/id", chat_id=group_id)
-        self.assertIn("Telegram ID", self.replies()[-1].text)
+        await self.send("/holat", chat_id=group_id)
+        self.assertIn("savdo", self.replies()[-1].text)
         self.app.allowed_groups.clear()
         self.app.load_state()
         self.assertIn(group_id, self.app.allowed_groups)
@@ -258,7 +258,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.ADMIN_REMOVE_GROUP)
         self.assertNotIn(self.session.group.id, self.app.allowed_groups)
         self.session.calls.clear()
-        await self.send("/id", chat_id=self.session.group.id)
+        await self.send("/holat", chat_id=self.session.group.id)
         self.assertEqual(self.session.calls, [])
         self.app.load_state()
         self.assertNotIn(self.session.group.id, self.app.allowed_groups)
@@ -359,7 +359,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("payment_message_id", deal)
         group_replies = [m for m in self.replies() if m.chat_id == self.session.group.id]
         self.assertTrue(all(m.reply_markup is None for m in group_replies))
-        self.assertIn("🔵 TASDIQLASHDA", group_replies[0].text)
+        self.assertIn("🔵 BOSHLASHDA", group_replies[0].text)
         self.assertIn("🟢 TO‘LOVDA", group_replies[1].text)
         self.assertFalse(any("Roziman" in m.text for m in group_replies))
         self.assertIn("tg://user?id=11", group_replies[0].text)
@@ -376,7 +376,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(key, self.app.pending_deals)
         self.assertEqual(len(self.promotions()), 2)
         self.assertTrue(all(m.reply_markup is None for m in self.replies()))
-        self.assertTrue(any("🔵 TASDIQLASHDA" in m.text for m in self.replies()))
+        self.assertTrue(any("🔵 BOSHLASHDA" in m.text for m in self.replies()))
         saved = json.loads(self.app.state_path.read_text(encoding="utf-8"))["deals"][0]
         self.assertEqual(saved["status"], self.app.STATUS_PAYING)
         self.assertFalse(saved["requires_consent"])
@@ -500,7 +500,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         group_posts = [m for m in self.replies() if m.chat_id < 0]
         self.assertEqual(len(group_posts), 2)
         self.assertEqual(group_posts[0].chat_id, other)
-        self.assertIn("🔵 TASDIQLASHDA", group_posts[0].text)
+        self.assertIn("🔵 BOSHLASHDA", group_posts[0].text)
         self.assertTrue(all(m.reply_markup is None for m in group_posts))
 
     async def test_blocked_group_not_offered_in_private_picker(self):
@@ -795,7 +795,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_amount_formats_create_invite_on_first_message(self):
         self.setup_trade_group()
-        formats = ("100000", "100.000", "100,000", "100 000", "100\u00a0000", "100\u202f000", "100 000 so‘m", "100000 so'm", "100000 UZS")
+        formats = ("100000", "100.000", "100,000", "100 000", "100\u00a0000", "100\u202f000")
         for value in formats:
             with self.subTest(value=value):
                 await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
@@ -830,7 +830,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
         await self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11)
-        for value in ("0", "-1", "100.00", "10,5", "1 00 000", "9" * 40):
+        for value in ("0", "-1", "100.00", "10,5", "1 00 000", "100 000 so‘m", "100000 so'm", "100000 UZS", "abc", "1e5", "100💵", "9" * 40):
             with self.subTest(value=value):
                 await self.send(value, chat_id=11, user_id=11)
                 self.assertEqual(self.app.trade_drafts[11]["step"], "price")
@@ -1039,7 +1039,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         for role in ("member", "administrator", "creator"):
             self.session.member_roles[44] = role
-            for command in ("/boshlash 22 11 100000", "/tushdi 1", "/tugatish 1", "/tushmadi 1", "/holat", "/id", "/yordam"):
+            for command in ("/boshlash 22 11 100000", "/tushdi 1", "/tugatish 1", "/tushmadi 1", "/holat", "/yordam"):
                 with self.subTest(role=role, command=command):
                     await self.send(command, chat_id=self.session.group.id, user_id=44)
                     self.assertIn("ADMINS", self.replies()[-1].text)
@@ -1148,6 +1148,69 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.member_roles[11], "member")
         self.assertEqual(self.session.member_roles[22], "member")
 
+    async def test_end_clears_titles_and_every_admin_permission(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertIn(self.app.savdo_ma_lumotlari[key]["status"], self.app.TERMINAL_TRADE_STATUSES)
+        for user_id in (11, 22):
+            self.assertEqual(self.session.member_roles[user_id], "member")
+            self.assertFalse(self.session.titles.get(user_id))
+        demotions = [m for m in self.session.calls if m.__class__.__name__ == "PromoteChatMember" and not m.can_manage_chat]
+        self.assertEqual(len(demotions), 2)
+        for method in demotions:
+            values = method.model_dump()
+            for flag in self.app.TRADE_ADMIN_FLAGS:
+                self.assertIs(values[flag], False, flag)
+
+    async def test_success_response_without_demotion_keeps_retry_tracking(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        original = self.session.make_request
+        async def ignored_demotion(bot, method, timeout=None):
+            if method.__class__.__name__ == "PromoteChatMember" and not method.can_manage_chat:
+                return True
+            return await original(bot, method, timeout)
+        self.session.make_request = ignored_demotion
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Adminlikni olishda xatolik")
+        self.assertCountEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [11, 22])
+        self.session.make_request = original
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [])
+
+    async def test_finished_legacy_trade_can_be_cleaned_again_without_losing_ratings(self):
+        self.setup_trade_group()
+        key = self.legacy_pending_trade()
+        deal = self.app.savdo_ma_lumotlari[key]
+        deal.update(status="Yakunlandi", ratings={"11": 5}, admin_tracking=True, temporary_admins=[])
+        self.session.member_roles.update({11: "administrator", 22: "administrator"})
+        self.session.titles.update({11: "SOTUVCHI #1", 22: "Doimiy admin"})
+        self.session.no_promotion_users.add(11)
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertFalse(self.session.titles[11])
+        self.assertEqual(self.session.titles[22], "Doimiy admin")
+        self.assertEqual(deal["ratings"], {"11": 5})
+        self.assertEqual(deal["status"], "Yakunlandi")
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertEqual(deal["ratings"], {"11": 5})
+
+    async def test_startup_cleanup_only_touches_finished_authorized_trades(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.app.repair_finished_trade_admins()
+        self.assertEqual(self.session.member_roles[11], "administrator")
+        self.app.savdo_ma_lumotlari[key]["status"] = "Yakunlandi"
+        self.app.allowed_groups.clear()
+        await self.app.repair_finished_trade_admins()
+        self.assertEqual(self.session.member_roles[11], "administrator")
+        self.app.allowed_groups.add(key[0])
+        await self.app.repair_finished_trade_admins()
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertEqual(self.session.member_roles[22], "member")
+        self.assertFalse(self.session.titles[11])
+
     async def test_legacy_cleanup_demotes_only_editable_trade_titled_admins(self):
         self.setup_trade_group()
         key = self.legacy_pending_trade()
@@ -1185,7 +1248,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_boshlash_always_treats_first_id_as_buyer_without_role_markers(self):
         self.setup_trade_group()
-        await self.send("/boshlash 22 11 100 000 so‘m", chat_id=self.session.group.id)
+        await self.send("/boshlash 22 11 100 000", chat_id=self.session.group.id)
         deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
         self.assertEqual((deal["oluvchi_id"], deal["sotuvchi_id"], deal["price"]), (22, 11, 100000))
 
