@@ -11,7 +11,7 @@
 - `/cancel RAQAM` yoki qatnashchi xabariga reply qilib `/cancel` - savdoni bekor qiladi; faol savdoda vaqtinchalik adminliklarni ham olib tashlaydi.
 - Chek yoki oluvchining xabariga reply qilib `/confirm`, yoxud `/confirm RAQAM` - to‘lovni tasdiqlab savdoni `SAVDODA` bosqichiga o‘tkazadi.
 - `/id` - o‘z ID sini ko‘rsatadi; `/id @username` yoki foydalanuvchi xabariga reply qilib `/id` - bot taniydigan foydalanuvchining ID sini chiqaradi.
-- Shaxsiy chatdagi `/start` oddiy foydalanuvchiga pastki klaviaturada `🛍 Savdo boshlash` tugmasini, `.env`dagi `ADMINS`ga esa qo‘shimcha `⚙️ Admin sozlamalari` tugmasini chiqaradi.
+- Shaxsiy chatdagi `/start` oddiy foydalanuvchiga `🛍 Savdo boshlash` tugmasini chiqaradi. `.env`dagi `ADMINS` uchun qo‘shimcha `🛍 Savdo boshlash (Admin)`, `👑 Guruhda admin olish` va `⚙️ Admin sozlamalari` tugmalari bor.
 
 ## Shaxsiy chatda savdo ochish
 
@@ -33,6 +33,20 @@ Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtin
 Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Taklifni bekor qilish` yoki shaxsiy `/cancel` bilan uni bekor qilish mumkin. Har bir foydalanuvchida bir vaqtning o‘zida bitta faol kutayotgan taklif bo‘ladi. Sherik qo‘shilgandan keyin ochilgan savdoni guruhda admin boshqaradi.
 
 Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/cancel` bilan shaklni bekor qilish mumkin. `/start` shaklni tozalab bosh menyuga qaytaradi. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
+
+## Admin ikki qatnashchi uchun savdo ochishi
+
+1. `.env`dagi admin `🛍 Savdo boshlash (Admin)` tugmasini bosadi.
+2. Guruh bitta bo‘lsa avtomatik olinadi, bir nechta bo‘lsa tanlanadi.
+3. Faqat summa so‘raladi. Adminning sotuvchi yoki oluvchi ekanligi so‘ralmaydi; u ushbu savdoni tashkil qiladi.
+4. Chaqiruv kartasida `🛒 Oluvchiga yuborish` va `🧑‍💼 Sotuvchiga yuborish` tugmalari chiqadi. Har biri alohida rolga bog‘langan taklif havolasini yuboradi; yuboriladigan xabarda mos rol ko‘rsatiladi.
+5. Birinchi qatnashchi qo‘shilganda ikkinchisi kutiladi. Ikkalasi o‘z havolasi bilan qo‘shilgach, savdo raqami beriladi, ikkala qatnashchiga vaqtinchalik adminlik beriladi va guruhda savdo boshlanadi. Tashkilotchi admin savdo qatnashchisi hisoblanmaydi.
+
+Bir odam ikkala rolni egallay olmaydi va band rolga boshqa odam qo‘shila olmaydi. Qatnashchilar guruhda bo‘lishi kerak. Ikkala havola 30 daqiqa amal qiladi; admin taklifni bekor qilsa ikkovi ham ishlamaydi. Qisman qo‘shilgan qatnashchi va havolalar restartdan keyin saqlanadi. Savdo hali boshlanmagan bo‘lsa, tashkilotchining `.env`dagi adminlik ruxsati olib tashlangach uning admin takliflariga yangi qatnashchi qo‘shilmaydi.
+
+## Guruhda o‘ziga adminlik olish
+
+`👑 Guruhda admin olish` faqat `.env`dagi `ADMINS` uchun. Guruh bitta bo‘lsa shu guruh olinadi, bir nechta bo‘lsa admin tanlaydi. Foydalanuvchi guruh a’zosi bo‘lishi, bot esa admin qo‘shish huquqiga ega bo‘lishi kerak. Bot faqat tugmani bosgan global adminning o‘ziga, bot huquqlari doirasida adminlik beradi. Avvaldan administrator yoki guruh egasi bo‘lgan foydalanuvchining mavjud huquqlari o‘zgartirilmaydi.
 
 ## Savdoga guruh qo‘shish
 
