@@ -17,14 +17,18 @@
 
 1. `🛍 Savdo boshlash` tugmasini bosing.
 2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
-3. Sherigingizning Telegram IDsi, `@username` yoki profil havolasini yuboring. Uning xabarini forward qilish ham mumkin, agar yuboruvchining profili forwardda ochiq bo‘lsa. Username topilmasa, ID yuboring yoki sherigingiz botga `/start` bossin. Ikkala qatnashchi ham tanlangan guruhda bo‘lishi kerak.
-4. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi.
-5. Summani kiriting. Bot narx, xizmat haqi va jami summani ko‘rsatadi.
-6. Ma’lumotlarni tekshirib `✅ Savdoni boshlash` tugmasini bosing. Shu paytgacha guruhga savdo so‘rovi yuborilmaydi.
+3. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi. Sherikning username yoki IDsi so‘ralmaydi.
+4. Summani kiriting. Bot narx, xizmat haqi va jami summani ko‘rsatadi.
+5. Ma’lumotlarni tekshirib `✅ Savdoni boshlash` tugmasini bosing. Bot savdo raqami va `https://t.me/BOT_USERNAME?start=join_...` ko‘rinishidagi maxsus taklif havolasini beradi.
+6. Havolani nusxa olib yoki `📤 Sherikka yuborish` tugmasi orqali sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi va tanlangan guruhda savdo ochiladi.
 
-Oddiy foydalanuvchi ochgan savdoning rozilik tugmasi tanlangan guruhga yuboriladi. Ikkala qatnashchi ham guruhda `Roziman` tugmasini bosgach, adminlik beriladi va savdo to‘lov bosqichiga o‘tadi. Shaxsiy chatdagi yakuniy tugmani bosish ikki tomon roziligi hisoblanmaydi. Admin ochgan savdo ikki tomon roziligini kutmaydi.
+Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 
-Savdo ochish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/cancel` bilan jarayonni bekor qilish mumkin. Bu faqat hali yuborilmagan shaklni bekor qiladi; ochilgan savdoni guruhda admin boshqaradi. `/start` shaklni tozalab bosh menyuga qaytaradi. Tugallanmagan shakl bot restartida tozalanadi, ochilgan savdolar esa saqlanadi.
+Oddiy foydalanuvchining sherigi qo‘shilgach, rozilik tugmasi tanlangan guruhga yuboriladi. Ikkala qatnashchi ham guruhda `Roziman` tugmasini bosgach, adminlik beriladi va savdo to‘lov bosqichiga o‘tadi. Havolani ochish ikki tomon roziligi hisoblanmaydi. Admin yaratgan taklifda sherik qo‘shilgach savdo ikki tomon roziligini kutmasdan to‘lov bosqichiga o‘tadi. Qoidani havolani ochgan odamning emas, taklifni yaratgan odamning adminlik maqomi belgilaydi.
+
+Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Taklifni bekor qilish` yoki shaxsiy `/cancel` bilan uni bekor qilish mumkin. Har bir foydalanuvchida bir vaqtning o‘zida bitta faol kutayotgan taklif bo‘ladi. Sherik qo‘shilgandan keyin ochilgan savdoni guruhda admin boshqaradi.
+
+Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/cancel` bilan shaklni bekor qilish mumkin. `/start` shaklni tozalab bosh menyuga qaytaradi. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
 
 ## Savdoga guruh qo‘shish
 
