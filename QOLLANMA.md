@@ -4,14 +4,27 @@
 - `/start USER s USER o NARX` - rollarni aniq ko‘rsatish. `s` — sotuvchi, `o` — oluvchi.
 - `/start USER o USER s NARX` - rollarni teskari tartibda ko‘rsatish.
 - Narxni `100000` yoki `100.000` ko‘rinishida kiriting.
-- Ruxsat berilgan, yangi savdolar bloklanmagan guruhda oddiy foydalanuvchilar ham `/start USER USER NARX` orqali savdo ochishi mumkin. Oddiy foydalanuvchi ochsa, ikkala qatnashchi ham `Roziman` tugmasini bosmaguncha adminlik berilmaydi va to‘lov bosqichi boshlanmaydi. Buyruq yuborishning o‘zi rozilik hisoblanmaydi.
+- Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/start` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/start USER USER NARX` orqali savdo ochish faqat adminlar uchun.
 - `.env`dagi admin, guruh egasi yoki `can_promote_members` huquqiga ega guruh admini savdo ochsa, rozilik tugmasi chiqmaydi: bot qatnashchilarga vaqtinchalik adminlik berib, savdoni darhol to‘lov bosqichiga o‘tkazadi. Bu to‘lov tasdiqlandi degani emas; `/confirm` alohida bajariladi.
 - `/status` - savdo holati va boshlangan sana/vaqt.
 - `/end RAQAM` yoki qatnashchi xabariga reply qilib `/end` - savdoni yakunlaydi.
 - `/cancel RAQAM` yoki qatnashchi xabariga reply qilib `/cancel` - savdoni bekor qiladi; faol savdoda vaqtinchalik adminliklarni ham olib tashlaydi.
 - Chek yoki oluvchining xabariga reply qilib `/confirm`, yoxud `/confirm RAQAM` - to‘lovni tasdiqlab savdoni `SAVDODA` bosqichiga o‘tkazadi.
 - `/id` - o‘z ID sini ko‘rsatadi; `/id @username` yoki foydalanuvchi xabariga reply qilib `/id` - bot taniydigan foydalanuvchining ID sini chiqaradi.
-- Bot adminining shaxsiy chatidagi `/start` pastki klaviaturada `⚙️ Admin sozlamalari` menyusini chiqaradi. Menyu faqat `.env`dagi `ADMINS` uchun ishlaydi.
+- Shaxsiy chatdagi `/start` oddiy foydalanuvchiga pastki klaviaturada `🛍 Savdo boshlash` tugmasini, `.env`dagi `ADMINS`ga esa qo‘shimcha `⚙️ Admin sozlamalari` tugmasini chiqaradi.
+
+## Shaxsiy chatda savdo ochish
+
+1. `🛍 Savdo boshlash` tugmasini bosing.
+2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
+3. Sherigingizning Telegram IDsi, `@username` yoki profil havolasini yuboring. Uning xabarini forward qilish ham mumkin, agar yuboruvchining profili forwardda ochiq bo‘lsa. Username topilmasa, ID yuboring yoki sherigingiz botga `/start` bossin. Ikkala qatnashchi ham tanlangan guruhda bo‘lishi kerak.
+4. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi.
+5. Summani kiriting. Bot narx, xizmat haqi va jami summani ko‘rsatadi.
+6. Ma’lumotlarni tekshirib `✅ Savdoni boshlash` tugmasini bosing. Shu paytgacha guruhga savdo so‘rovi yuborilmaydi.
+
+Oddiy foydalanuvchi ochgan savdoning rozilik tugmasi tanlangan guruhga yuboriladi. Ikkala qatnashchi ham guruhda `Roziman` tugmasini bosgach, adminlik beriladi va savdo to‘lov bosqichiga o‘tadi. Shaxsiy chatdagi yakuniy tugmani bosish ikki tomon roziligi hisoblanmaydi. Admin ochgan savdo ikki tomon roziligini kutmaydi.
+
+Savdo ochish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/cancel` bilan jarayonni bekor qilish mumkin. Bu faqat hali yuborilmagan shaklni bekor qiladi; ochilgan savdoni guruhda admin boshqaradi. `/start` shaklni tozalab bosh menyuga qaytaradi. Tugallanmagan shakl bot restartida tozalanadi, ochilgan savdolar esa saqlanadi.
 
 ## Savdoga guruh qo‘shish
 

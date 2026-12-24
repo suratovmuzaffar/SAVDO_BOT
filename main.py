@@ -118,6 +118,13 @@ blocked_groups = set()
 admin_waiting_group = set()
 admin_selected_group = {}
 group_locks = {}
+private_locks = {}
+trade_drafts = {}
+TRADE_START = "🛍 Savdo boshlash"
+TRADE_CANCEL = "❌ Bekor qilish"
+TRADE_SUBMIT = "✅ Savdoni boshlash"
+TRADE_SELLER = "🧑‍💼 Men sotuvchiman"
+TRADE_BUYER = "🛒 Men oluvchiman"
 GROUP_REQUEST_ID = 1741
 ADMIN_SETTINGS = "⚙️ Admin sozlamalari"
 ADMIN_GROUPS = "👥 Ruxsat berilgan guruhlar"
@@ -142,6 +149,9 @@ class AllowedGroupsMiddleware(BaseMiddleware):
             async with group_locks.setdefault(chat.id, asyncio.Lock()):
                 if chat.id not in allowed_groups:
                     return None
+                return await handler(event, data)
+        if chat is not None and chat.type == "private":
+            async with private_locks.setdefault(chat.id, asyncio.Lock()):
                 return await handler(event, data)
         return await handler(event, data)
 
@@ -237,7 +247,7 @@ def save_state():
         return False
 
 def remember_user(chat_id: int, user: types.User):
-    prefix = f"{chat_id}:"
+    prefix = "private:" if chat_id > 0 else f"{chat_id}:"
     stale_keys = [key for key, value in known_users.items() if key.startswith(prefix) and value == user.id]
     for key in stale_keys:
         known_users.pop(key, None)
@@ -301,7 +311,8 @@ def command_parts(message: types.Message) -> list[str]:
         text = text[:start] + replacement + text[end:]
     return text.split()
 
-async def resolve_user_id(token: str, message: types.Message, mention_index: int = 0) -> int:
+async def resolve_user_id(token: str, message: types.Message, mention_index: int = 0, chat_id: int | None = None) -> int:
+    lookup_chat_id = chat_id if chat_id is not None else message.chat.id
     token = token.strip()
     if token.isdigit():
         return int(token)
@@ -311,7 +322,7 @@ async def resolve_user_id(token: str, message: types.Message, mention_index: int
 
     username_match = re.search(r"(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})(?:/[^\s]*)?(?:\?.*)?/?$", token, re.IGNORECASE)
     username = username_match.group(1) if username_match else token.lstrip("@")
-    username_key = f"{message.chat.id}:{username.lower()}"
+    username_key = f"{lookup_chat_id}:{username.lower()}"
     text = message.text or ""
     encoded_text = text.encode("utf-16-le")
     for entity in message.entities or []:
@@ -324,7 +335,7 @@ async def resolve_user_id(token: str, message: types.Message, mention_index: int
                 return int(linked_id.group(1))
             linked_username = re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})", entity.url, re.IGNORECASE)
             if linked_username:
-                linked_key = f"{message.chat.id}:{linked_username.group(1).lower()}"
+                linked_key = f"{lookup_chat_id}:{linked_username.group(1).lower()}"
                 if linked_key in known_users:
                     return int(known_users[linked_key])
     matching_users = []
@@ -341,9 +352,12 @@ async def resolve_user_id(token: str, message: types.Message, mention_index: int
         return chosen.id
     if username_key in known_users:
         return int(known_users[username_key])
+    private_key = f"private:{username.lower()}"
+    if private_key in known_users:
+        return int(known_users[private_key])
     if username_match or token.startswith("@"):
         try:
-            members = await bot.get_chat_administrators(message.chat.id)
+            members = await bot.get_chat_administrators(lookup_chat_id)
             for member in members:
                 if (member.user.username or "").lower() == username.lower():
                     return member.user.id
@@ -363,6 +377,8 @@ async def is_group_member(chat_id: int, user_id: int) -> bool:
     """Check that the resolved participant is currently in this trade group."""
     try:
         member = await bot.get_chat_member(chat_id, user_id)
+        if member.status == "restricted":
+            return bool(getattr(member, "is_member", False))
         return member.status not in ("left", "kicked")
     except Exception as e:
         logging.info("Guruh a'zoligi tekshirilmadi (chat=%s user=%s): %s", chat_id, user_id, e)
@@ -545,7 +561,7 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
     if not save_state():
         raise RuntimeError("Savdo holatini saqlab bo‘lmadi. Admin /status orqali holatni tekshirsin.")
     if not promoted:
-        await message.answer("⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /cancel orqali savdoni bekor qilishi mumkin.")
+        await bot.send_message(chat_id, "⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /cancel orqali savdoni bekor qilishi mumkin.")
         return
     text = (
         f"✨ <b>SAVDO #{trade_number} 🟢 TO‘LOVDA</b>\n\n"
@@ -564,11 +580,11 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
             await message.edit_text(text, reply_markup=None)
         except Exception as exc:
             logging.warning("Rozilik xabari yangilanmadi: %s", exc)
-            announcement = await message.answer(text)
+            announcement = await bot.send_message(chat_id, text)
             deal["message_id"] = announcement.message_id
             save_state()
     else:
-        announcement = await message.answer(text)
+        announcement = await bot.send_message(chat_id, text)
         deal["message_id"] = announcement.message_id
         save_state()
     if PAYMENT_CARDS:
@@ -578,7 +594,8 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
             + (f" - {html.escape(phone)}" if phone else "")
             for label, number, name, phone in PAYMENT_CARDS
         )
-        payment_message = await message.answer(
+        payment_message = await bot.send_message(
+            chat_id,
             f"✨ <b>SAVDO #{trade_number} 🟢 TO‘LOVDA</b>\n\n"
             "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
             f"🛒 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n\n"
@@ -700,7 +717,11 @@ def admin_keyboard(rows: list[list[str | KeyboardButton]]) -> ReplyKeyboardMarku
 
 
 def admin_home_keyboard() -> ReplyKeyboardMarkup:
-    return admin_keyboard([[ADMIN_SETTINGS]])
+    return admin_keyboard([[TRADE_START], [ADMIN_SETTINGS]])
+
+
+def home_keyboard(user_id: int) -> ReplyKeyboardMarkup:
+    return admin_home_keyboard() if user_id in ADMINS else admin_keyboard([[TRADE_START]])
 
 
 def group_button_text(chat_id: int) -> str:
@@ -710,7 +731,257 @@ def group_button_text(chat_id: int) -> str:
     return f"{marker} {title[:45]} · {chat_id}"
 
 
+async def create_trade(message: types.Message, chat_id: int, seller_id: int, buyer_id: int, price: int):
+    """Guruh qulfi ichida, buyruq va shaxsiy suhbat uchun umumiy savdo yaratish."""
+    global next_trade_number
+    if chat_id not in allowed_groups or chat_id in blocked_groups:
+        raise ValueError("Bu guruhda yangi savdo ochishga ruxsat yo‘q. Boshqa guruh tanlang.")
+    if seller_id == buyer_id:
+        raise ValueError("Ikki xil qatnashchi kiriting.")
+    started_by_admin = await is_trade_admin(chat_id, message.from_user.id)
+    if not started_by_admin and message.from_user.id not in (seller_id, buyer_id):
+        raise ValueError("Faqat o‘zingiz qatnashadigan savdoni ochishingiz mumkin.")
+    if not await bot_can_manage_trades(chat_id):
+        raise ValueError("Bot guruhda admin bo‘lishi va admin qo‘shish huquqiga ega bo‘lishi kerak.")
+    for participant_id in (seller_id, buyer_id):
+        if not await is_group_member(chat_id, participant_id):
+            raise ValueError(f"ID {participant_id} tanlangan guruhda yo‘q. Ikkala qatnashchi ham guruhga qo‘shilishi kerak.")
+    if chat_id not in allowed_groups or chat_id in blocked_groups:
+        raise ValueError("Bu guruhda yangi savdo ochishga ruxsat yo‘q. Boshqa guruh tanlang.")
+    for (_, existing_number), deal in savdo_ma_lumotlari.items():
+        if deal.get("status") not in TERMINAL_TRADE_STATUSES and (
+            seller_id in (deal["sotuvchi_id"], deal["oluvchi_id"])
+            or buyer_id in (deal["sotuvchi_id"], deal["oluvchi_id"])
+        ):
+            raise ValueError(f"Qatnashchilardan biri allaqachon SAVDO #{existing_number} da qatnashmoqda.")
+    # Yuqoridagi awaitlardan so‘ng bandlik tekshiruvi va yozuv ajratish oralig‘ida await yo‘q.
+    trade_number = next_trade_number
+    next_trade_number += 1
+    deal_key = (chat_id, trade_number)
+    service_fee = calculate_service_fee(price)
+    deal = {
+        "sotuvchi_id": seller_id, "oluvchi_id": buyer_id,
+        "status": STATUS_STARTING if started_by_admin else STATUS_PENDING,
+        "created_at": time.time(), "price": price,
+        "service_fee": service_fee, "total": price + service_fee,
+        "created_by": message.from_user.id, "requires_consent": not started_by_admin,
+    }
+    savdo_ma_lumotlari[deal_key] = deal
+    if not started_by_admin:
+        pending_deals[deal_key] = set()
+    if not save_state():
+        savdo_ma_lumotlari.pop(deal_key, None)
+        pending_deals.pop(deal_key, None)
+        raise ValueError("Savdoni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
+    if started_by_admin:
+        await activate_trade(message, deal_key)
+        return deal_key
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🤝 Roziman", callback_data=f"savdo_start:{trade_number}")
+    ]])
+    try:
+        trade_message = await bot.send_message(
+            chat_id,
+            f"✨ <b>SAVDO #{trade_number} 🔵 TASDIQLASHDA</b>\n\n"
+            f"🧑‍💼 Sotuvchi: {await get_user_info(seller_id)}\n"
+            f"🛒 Oluvchi: {await get_user_info(buyer_id)}\n"
+            f"💵 Narx: {format_amount(price)} so‘m\n"
+            f"💼 Xizmat haqi: {format_amount(service_fee)} so‘m\n"
+            f"💳 Jami to‘lov: {format_amount(deal['total'])} so‘m\n\n"
+            "🤝 Savdoni boshlash uchun ikkala tomon ham «Roziman» tugmasini bosing.",
+            reply_markup=keyboard,
+        )
+    except Exception:
+        savdo_ma_lumotlari.pop(deal_key, None)
+        pending_deals.pop(deal_key, None)
+        save_state()
+        raise
+    deal["message_id"] = trade_message.message_id
+    save_state()
+    asyncio.create_task(timeout_cancel(chat_id, trade_number, 600))
+    return deal_key
+
+
+def trade_group_ids() -> list[int]:
+    return sorted(
+        allowed_groups - blocked_groups,
+        key=lambda cid: known_groups.get(str(cid), {}).get("title", "").lower(),
+    )
+
+
+def wizard_keyboard(rows=None):
+    return admin_keyboard((rows or []) + [[ADMIN_BACK, TRADE_CANCEL]])
+
+
+async def show_trade_step(message: types.Message, draft: dict):
+    step = draft["step"]
+    if step == "group":
+        groups = trade_group_ids()
+        return await message.answer("Savdo uchun guruhni tanlang:", reply_markup=wizard_keyboard([[group_button_text(cid)] for cid in groups]))
+    if step == "partner":
+        title = known_groups.get(str(draft["chat_id"]), {}).get("title") or str(draft["chat_id"])
+        return await message.answer(
+            f"👥 Guruh: <b>{html.escape(title)}</b>\n\n"
+            "Sherigingizning @username, Telegram IDsi yoki profil havolasini yuboring. "
+            "Uning xabarini ham forward qilishingiz mumkin. Ikkalangiz ham shu guruhda bo‘lishingiz kerak.",
+            reply_markup=wizard_keyboard(),
+        )
+    if step == "role":
+        return await message.answer(
+            f"Sherigingiz: {await get_user_info(draft['partner_id'])}\n\nSiz savdoda kim bo‘lasiz? Sherigingizga ikkinchi rol beriladi.",
+            reply_markup=wizard_keyboard([[TRADE_SELLER], [TRADE_BUYER]]),
+        )
+    if step == "price":
+        return await message.answer("Savdo summasini so‘mda yuboring. Masalan: 100000 yoki 100.000", reply_markup=wizard_keyboard())
+    seller_id, buyer_id = draft["seller_id"], draft["buyer_id"]
+    fee = calculate_service_fee(draft["price"])
+    title = known_groups.get(str(draft["chat_id"]), {}).get("title") or str(draft["chat_id"])
+    return await message.answer(
+        f"<b>Savdo ma’lumotlarini tekshiring</b>\n\n👥 Guruh: {html.escape(title)}\n"
+        f"🧑‍💼 Sotuvchi: {await get_user_info(seller_id)}\n🛒 Oluvchi: {await get_user_info(buyer_id)}\n"
+        f"💵 Narx: {format_amount(draft['price'])} so‘m\n💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
+        f"💳 Jami: {format_amount(draft['price'] + fee)} so‘m\n\n"
+        "«Savdoni boshlash» bosilgach, savdo tanlangan guruhda ochiladi.",
+        reply_markup=wizard_keyboard([[TRADE_SUBMIT]]),
+    )
+
+
+async def begin_private_trade(message: types.Message):
+    user_id = message.from_user.id
+    admin_waiting_group.discard(user_id)
+    admin_selected_group.pop(user_id, None)
+    trade_drafts.pop(user_id, None)
+    groups = trade_group_ids()
+    if not groups:
+        return await message.answer("Hozir savdo uchun ochiq guruh yo‘q. Keyinroq qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
+    draft = {"step": "group"}
+    trade_drafts[user_id] = draft
+    if len(groups) == 1:
+        draft.update(chat_id=groups[0], step="partner")
+    await show_trade_step(message, draft)
+
+
+async def cancel_private_trade(message: types.Message):
+    trade_drafts.pop(message.from_user.id, None)
+    await message.answer("Savdo ochish bekor qilindi.", reply_markup=home_keyboard(message.from_user.id))
+
+
+async def is_private_trade_input(message: types.Message):
+    return bool(
+        message.chat.type == "private" and message.from_user
+        and not (message.text or "").startswith("/")
+        and (message.text == TRADE_START or message.from_user.id in trade_drafts)
+    )
+
+
+@dp.message(F.chat.type == "private", Command("cancel"))
+async def cancel_private_trade_command(message: types.Message):
+    await cancel_private_trade(message)
+
+
+@dp.message(is_private_trade_input)
+async def private_trade_message(message: types.Message):
+    user_id = message.from_user.id
+    text = (message.text or "").strip()
+    remember_user(message.chat.id, message.from_user)
+    if text == TRADE_START:
+        return await begin_private_trade(message)
+    if text == TRADE_CANCEL:
+        return await cancel_private_trade(message)
+    if text == ADMIN_SETTINGS and user_id in ADMINS:
+        trade_drafts.pop(user_id, None)
+        return await admin_menu_message(message)
+    draft = trade_drafts[user_id]
+    step = draft["step"]
+    if text == ADMIN_BACK:
+        if step == "group":
+            return await cancel_private_trade(message)
+        if step == "partner":
+            if len(trade_group_ids()) < 2:
+                return await cancel_private_trade(message)
+            draft.clear()
+            draft["step"] = "group"
+        elif step == "role":
+            draft.pop("partner_id", None)
+            draft["step"] = "partner"
+        elif step == "price":
+            draft["step"] = "role"
+        else:
+            draft["step"] = "price"
+        return await show_trade_step(message, draft)
+    if step == "group":
+        selected = next((cid for cid in trade_group_ids() if text == group_button_text(cid)), None)
+        if selected is None:
+            return await show_trade_step(message, draft)
+        draft.update(chat_id=selected, step="partner")
+        return await show_trade_step(message, draft)
+    if draft["chat_id"] not in trade_group_ids():
+        await message.answer("Tanlangan guruhda hozir yangi savdo ochib bo‘lmaydi. Guruhni qayta tanlang.")
+        return await begin_private_trade(message)
+    if step == "partner":
+        forwarded = getattr(message.forward_origin, "sender_user", None) or message.forward_from
+        contact_id = message.contact.user_id if message.contact else None
+        try:
+            if forwarded:
+                partner_id = forwarded.id
+            elif contact_id:
+                partner_id = contact_id
+            else:
+                parts = command_parts(message)
+                if len(parts) != 1:
+                    raise ValueError("Sherigingizning bitta @username yoki ID sini yuboring.")
+                partner_id = await resolve_user_id(parts[0], message, chat_id=draft["chat_id"])
+            if partner_id == user_id:
+                raise ValueError("O‘zingizni sherik qilib tanlay olmaysiz. Boshqa foydalanuvchini yuboring.")
+            for participant_id in (user_id, partner_id):
+                member = await bot.get_chat_member(draft["chat_id"], participant_id)
+                if member.status in ("left", "kicked") or (member.status == "restricted" and not getattr(member, "is_member", False)):
+                    raise ValueError("Ikkala qatnashchi ham tanlangan guruhga qo‘shilishi kerak.")
+                if member.user.is_bot:
+                    raise ValueError("Sherik sifatida botni tanlash mumkin emas.")
+                remember_user(draft["chat_id"], member.user)
+        except ValueError:
+            return await message.answer("Sherik topilmadi yoki ma’lumot noto‘g‘ri. Boshqa foydalanuvchining IDsi, @username yoki profilini yuboring. Ikkalangiz ham tanlangan guruhda bo‘lishingiz kerak.")
+        except Exception as exc:
+            logging.warning("Savdo sherigi tekshirilmadi: %s", exc)
+            return await message.answer("Guruh a’zolarini tekshirib bo‘lmadi. Keyinroq qayta urinib ko‘ring.")
+        draft.update(partner_id=partner_id, step="role")
+    elif step == "role":
+        if text not in (TRADE_SELLER, TRADE_BUYER):
+            return await show_trade_step(message, draft)
+        seller_id = user_id if text == TRADE_SELLER else draft["partner_id"]
+        buyer_id = draft["partner_id"] if text == TRADE_SELLER else user_id
+        draft.update(seller_id=seller_id, buyer_id=buyer_id, step="price")
+    elif step == "price":
+        try:
+            price = parse_price(text)
+        except ValueError as exc:
+            return await message.answer(str(exc))
+        draft.update(price=price, step="review")
+    elif step == "review":
+        if text != TRADE_SUBMIT:
+            return await show_trade_step(message, draft)
+        trade_drafts.pop(user_id, None)
+        try:
+            async with group_locks.setdefault(draft["chat_id"], asyncio.Lock()):
+                key = await create_trade(message, draft["chat_id"], draft["seller_id"], draft["buyer_id"], draft["price"])
+        except ValueError as exc:
+            trade_drafts[user_id] = draft
+            return await message.answer(html.escape(str(exc)), reply_markup=wizard_keyboard([[TRADE_SUBMIT]]))
+        except Exception:
+            logging.exception("Shaxsiy chatdan savdo ochishda xato")
+            return await message.answer("Savdoni ochishda xato yuz berdi. Guruhdagi holatni admin bilan tekshiring.", reply_markup=home_keyboard(user_id))
+        deal = savdo_ma_lumotlari[key]
+        notice = "Ikkala tomon tanlangan guruhdagi «Roziman» tugmasini bossin." if deal["requires_consent"] else "Savdo to‘lov bosqichiga o‘tdi."
+        if deal["status"] == "Adminlikda xatolik":
+            notice = "Adminlik berishda xato yuz berdi. Guruh admini bot huquqlarini tekshirsin."
+        await message.answer(f"Savdo #{key[1]} tanlangan guruhda ochildi.\n{notice}", reply_markup=home_keyboard(user_id))
+        return
+    await show_trade_step(message, draft)
+
+
 async def send_admin_groups(message: types.Message):
+    trade_drafts.pop(message.from_user.id, None)
     admin_waiting_group.discard(message.from_user.id)
     admin_selected_group.pop(message.from_user.id, None)
     ordered = sorted(allowed_groups, key=lambda cid: known_groups.get(str(cid), {}).get("title", "").lower())
@@ -723,6 +994,7 @@ async def send_admin_groups(message: types.Message):
 
 
 async def request_admin_group(message: types.Message):
+    trade_drafts.pop(message.from_user.id, None)
     admin_waiting_group.add(message.from_user.id)
     admin_selected_group.pop(message.from_user.id, None)
     picker = KeyboardButton(
@@ -884,14 +1156,16 @@ async def admin_menu_message(message: types.Message):
 
 @dp.message(Command("start"))
 async def start_savdo(message: types.Message):
-    """Oddiy foydalanuvchida rozilik so‘raydi, admin savdosini darhol boshlaydi."""
-    global next_trade_number
+    """Shaxsiy menyuni ochadi; guruhdagi /start faqat adminlar uchun."""
     if message.chat.type == "private":
-        if message.from_user and message.from_user.id in ADMINS:
-            admin_waiting_group.discard(message.from_user.id)
-            admin_selected_group.pop(message.from_user.id, None)
-            return await message.answer("Bot boshqaruv paneli:", reply_markup=admin_home_keyboard())
-        return await message.answer("Savdo botiga xush kelibsiz. Savdoda qatnashish uchun /help buyrug‘ini yuboring.")
+        if not message.from_user:
+            return
+        user_id = message.from_user.id
+        remember_user(message.chat.id, message.from_user)
+        trade_drafts.pop(user_id, None)
+        admin_waiting_group.discard(user_id)
+        admin_selected_group.pop(user_id, None)
+        return await message.answer("Savdo botiga xush kelibsiz. Pastdagi menyudan tanlang:", reply_markup=home_keyboard(user_id))
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Buyruqni savdo guruhida yuboring.")
     remember_group(message.chat)
@@ -901,6 +1175,8 @@ async def start_savdo(message: types.Message):
         return await message.answer("Savdoni shaxsiy profilingiz nomidan boshlang.")
     try:
         started_by_admin = await is_trade_admin(message.chat.id, message.from_user.id)
+        if not started_by_admin:
+            return await message.answer("Savdo ochish uchun botning shaxsiy chatiga kiring, /start bosing va «🛍 Savdo boshlash» tugmasini tanlang.")
         if not await bot_can_manage_trades(message.chat.id):
             return await message.answer("⚠️ Bot admin bo‘lishi va admin qo‘shish huquqiga ega bo‘lishi kerak.")
         parts = command_parts(message)
@@ -971,69 +1247,7 @@ async def start_savdo(message: types.Message):
 
         seller_id = first_id if first_role == 1 else second_id
         buyer_id = first_id if first_role == 2 else second_id
-        occupied = {}
-        for (existing_chat_id, existing_number), existing_deal in savdo_ma_lumotlari.items():
-            if existing_deal.get("status") in TERMINAL_TRADE_STATUSES:
-                continue
-            for participant_id, role in (
-                (existing_deal.get("sotuvchi_id"), "sotuvchi"),
-                (existing_deal.get("oluvchi_id"), "oluvchi"),
-            ):
-                if participant_id in (seller_id, buyer_id):
-                    occupied.setdefault(participant_id, (existing_number, role))
-        if occupied:
-            messages = []
-            for participant_id in (seller_id, buyer_id):
-                if participant_id not in occupied:
-                    continue
-                existing_number, existing_role = occupied[participant_id]
-                new_role = "sotuvchi" if participant_id == seller_id else "oluvchi"
-                messages.append(
-                    f"• {new_role.capitalize()} <a href='tg://user?id={participant_id}'>ID {participant_id}</a> "
-                    f"allaqachon SAVDO #{existing_number} da qatnashmoqda ({existing_role})."
-                )
-            return await message.answer(
-                "⚠️ Har bir foydalanuvchi bir vaqtda faqat bitta savdoda qatnashishi mumkin.\n"
-                + "\n".join(messages)
-            )
-        service_fee = calculate_service_fee(price)
-        total = price + service_fee
-        trade_number = next_trade_number
-        next_trade_number += 1
-        deal_key = (message.chat.id, trade_number)
-        savdo_ma_lumotlari[deal_key] = {
-            "sotuvchi_id": seller_id, "oluvchi_id": buyer_id,
-            "status": STATUS_STARTING if started_by_admin else STATUS_PENDING,
-            "created_at": time.time(),
-            "price": price, "service_fee": service_fee, "total": total,
-            "created_by": message.from_user.id,
-            "requires_consent": not started_by_admin,
-        }
-        if not started_by_admin:
-            pending_deals[deal_key] = set()
-        if not save_state():
-            savdo_ma_lumotlari.pop(deal_key, None)
-            pending_deals.pop(deal_key, None)
-            return await message.answer("Savdoni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
-        if started_by_admin:
-            await activate_trade(message, deal_key)
-            return
-        asyncio.create_task(timeout_cancel(message.chat.id, trade_number, 600))
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="\U0001f91d Roziman", callback_data=f"savdo_start:{trade_number}")]])
-        trade_message = await message.answer(
-            f"\u2728 <b>SAVDO #{trade_number} \U0001f535 TASDIQLASHDA</b>\n\n"
-            "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-            f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: {await get_user_info(seller_id)}\n"
-            f"\U0001f6d2 Oluvchi: {await get_user_info(buyer_id)}\n"
-            f"\U0001f4b5 Narx: {format_amount(price)} so\u2018m\n"
-            f"\U0001f4bc Xizmat haqi: {format_amount(service_fee)} so\u2018m\n"
-            f"\U0001f4b3 Jami to\u2018lov: {format_amount(total)} so\u2018m\n\n"
-            "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-            "\U0001f91d Savdoni boshlash uchun har ikkala tomon ham pastdagi tugma orqali rozilik bildirishi kerak. \U0001f447",
-            reply_markup=keyboard,
-        )
-        savdo_ma_lumotlari[deal_key]["message_id"] = trade_message.message_id
-        save_state()
+        await create_trade(message, message.chat.id, seller_id, buyer_id, price)
     except ValueError as e:
         await message.answer(html.escape(str(e)))
     except Exception as e:
@@ -1221,6 +1435,13 @@ async def help_command(message: types.Message):
     help_text = """
 \u2728 <b>SAVDO BOTI</b>
 
+Botga shaxsiy chatda /start yuboring va «🛍 Savdo boshlash» tugmasini bosing.
+Guruh bitta bo‘lsa avtomatik tanlanadi; bir nechta bo‘lsa o‘zingiz tanlaysiz.
+Keyin sherigingiz, o‘z rolingiz va summani ketma-ket kiriting.
+Oddiy foydalanuvchi ochgan savdoda ikkala tomon tanlangan guruhda «Roziman» tugmasini bosadi.
+Adminga shaxsiy menyuda «Savdo boshlash» va «Admin sozlamalari» chiqadi.
+
+Guruhda quyidagi buyruq bilan savdo ochish faqat adminlar uchun:
 \U0001f6cd <code>/start USER s USER o NARX</code>
 Sotuvchi va oluvchi. Misol: <code>/start @seller s @buyer o 100.000</code>
 

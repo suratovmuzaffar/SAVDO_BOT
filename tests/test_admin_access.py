@@ -108,7 +108,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         keyboard = self.replies()[-1].reply_markup
         self.assertIsInstance(keyboard, ReplyKeyboardMarkup)
         self.assertTrue(keyboard.is_persistent)
-        self.assertEqual(keyboard.keyboard[0][0].text, self.app.ADMIN_SETTINGS)
+        self.assertEqual([row[0].text for row in keyboard.keyboard], [self.app.TRADE_START, self.app.ADMIN_SETTINGS])
 
     async def test_non_admin_cannot_open_menu_or_add_group(self):
         await self.send(self.app.ADMIN_ADD_GROUP, user_id=77, chat_id=77)
@@ -116,7 +116,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.calls, [])
         self.assertEqual(self.app.allowed_groups, set())
         await self.send("/start", user_id=77, chat_id=77)
-        self.assertIsNone(self.replies()[-1].reply_markup)
+        self.assertEqual([row[0].text for row in self.replies()[-1].reply_markup.keyboard], [self.app.TRADE_START])
 
     async def test_unapproved_group_commands_and_messages_are_completely_silent(self):
         for command in ("/start", "/id", "/help", "/status", "/confirm", "/end", "/cancel", "salom"):
@@ -280,8 +280,20 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.app.PAYMENT_CARDS = [("Humo", "0000", "Sinov", "")]
 
     async def open_trade(self, user_id=11):
-        await self.send("/start 11 s 22 o 100000", chat_id=self.session.group.id, user_id=user_id)
+        if user_id in (11,) or user_id in self.session.no_promotion_users:
+            await self.open_private_trade(user_id=user_id)
+        else:
+            await self.send("/start 11 s 22 o 100000", chat_id=self.session.group.id, user_id=user_id)
         return (self.session.group.id, 1)
+
+    async def open_private_trade(self, user_id=11, role=None, partner_id=22):
+        await self.send(self.app.TRADE_START, chat_id=user_id, user_id=user_id)
+        if user_id not in self.app.trade_drafts:
+            return
+        await self.send(str(partner_id), chat_id=user_id, user_id=user_id)
+        await self.send(role or self.app.TRADE_SELLER, chat_id=user_id, user_id=user_id)
+        await self.send("100000", chat_id=user_id, user_id=user_id)
+        await self.send(self.app.TRADE_SUBMIT, chat_id=user_id, user_id=user_id)
 
     async def consent(self, user_id, trade_number=1):
         await self.feed(callback_query=CallbackQuery(
@@ -303,7 +315,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deal["created_by"], 11)
         self.assertEqual(self.app.pending_deals[key], set())
         self.assertEqual(self.promotions(), [])
-        self.assertEqual(self.replies()[-1].reply_markup.inline_keyboard[0][0].callback_data, "savdo_start:1")
+        group_reply = [m for m in self.replies() if m.chat_id == self.session.group.id][-1]
+        self.assertEqual(group_reply.reply_markup.inline_keyboard[0][0].callback_data, "savdo_start:1")
         await self.consent(11)
         self.assertEqual(self.app.pending_deals[key], {11})
         self.assertEqual(deal["status"], self.app.STATUS_PENDING)
@@ -420,6 +433,145 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_help_is_available_to_regular_user(self):
         await self.send("/help", chat_id=11, user_id=11)
         self.assertIn("Oddiy foydalanuvchi", self.replies()[-1].text)
+
+    async def test_single_group_wizard_skips_group_picker(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "partner")
+        self.assertEqual(self.app.trade_drafts[11]["chat_id"], self.session.group.id)
+        self.assertIn("Sherigingizning", self.replies()[-1].text)
+
+    async def test_multiple_groups_require_selection_and_publish_to_selected_group(self):
+        self.setup_trade_group()
+        other = -1009999999999
+        self.app.allowed_groups.add(other)
+        self.app.known_groups[str(other)] = {"title": "Ikkinchi guruh"}
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "group")
+        labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
+        self.assertIn(self.app.group_button_text(other), labels)
+        await self.send(self.app.group_button_text(other), chat_id=11, user_id=11)
+        for text in ("22", self.app.TRADE_BUYER, "100.000", self.app.TRADE_SUBMIT):
+            await self.send(text, chat_id=11, user_id=11)
+        deal = self.app.savdo_ma_lumotlari[(other, 1)]
+        self.assertEqual((deal["sotuvchi_id"], deal["oluvchi_id"]), (22, 11))
+        group_posts = [m for m in self.replies() if m.chat_id < 0]
+        self.assertEqual(len(group_posts), 1)
+        self.assertEqual(group_posts[0].chat_id, other)
+        self.assertIn("Roziman", group_posts[0].text)
+
+    async def test_blocked_group_not_offered_in_private_picker(self):
+        self.setup_trade_group()
+        self.app.allowed_groups.add(-1008888888888)
+        self.app.blocked_groups.add(-1008888888888)
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "partner")
+        self.assertEqual(self.app.trade_drafts[11]["chat_id"], self.session.group.id)
+
+    async def test_empty_allowlist_returns_home_without_draft(self):
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        self.assertNotIn(11, self.app.trade_drafts)
+        self.assertIn("ochiq guruh yo‘q", self.replies()[-1].text)
+
+    async def test_wizard_back_clears_partner_and_cancel_leaves_group_untouched(self):
+        self.setup_trade_group()
+        for text in (self.app.TRADE_START, "22", self.app.ADMIN_BACK):
+            await self.send(text, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "partner")
+        self.assertNotIn("partner_id", self.app.trade_drafts[11])
+        await self.send(self.app.TRADE_CANCEL, chat_id=11, user_id=11)
+        self.assertNotIn(11, self.app.trade_drafts)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
+
+    async def test_invalid_price_stays_in_price_step_without_posting(self):
+        self.setup_trade_group()
+        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "0", "noto‘g‘ri"):
+            await self.send(text, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "price")
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
+
+    async def test_review_is_required_before_posting_and_duplicate_submit_is_ignored(self):
+        self.setup_trade_group()
+        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "100000"):
+            await self.send(text, chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "review")
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        await asyncio.gather(
+            self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11),
+            self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11),
+        )
+        self.assertEqual(len(self.app.savdo_ma_lumotlari), 1)
+        self.assertEqual(len([m for m in self.replies() if m.chat_id < 0]), 1)
+
+    async def test_private_admin_wizard_bypasses_consent_and_keeps_both_home_buttons(self):
+        self.setup_trade_group()
+        self.session.member_roles[1] = "member"
+        await self.open_private_trade(user_id=1)
+        deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
+        self.assertFalse(deal["requires_consent"])
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertTrue(all(m.reply_markup is None for m in self.replies() if m.chat_id < 0))
+        buttons = [row[0].text for row in self.replies()[-1].reply_markup.keyboard]
+        self.assertEqual(buttons, [self.app.TRADE_START, self.app.ADMIN_SETTINGS])
+
+    async def test_ordinary_group_command_no_longer_creates_trade(self):
+        self.setup_trade_group()
+        await self.send("/start 11 22 100000", chat_id=self.session.group.id, user_id=11)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertIn("shaxsiy chat", self.replies()[-1].text)
+
+    async def test_removed_group_is_rechecked_before_wizard_submit(self):
+        self.setup_trade_group()
+        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "100000"):
+            await self.send(text, chat_id=11, user_id=11)
+        self.app.allowed_groups.clear()
+        await self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertNotIn(11, self.app.trade_drafts)
+        self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
+
+    async def test_partner_must_be_a_different_group_member(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        await self.send("11", chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "partner")
+        self.session.member_roles[22] = "left"
+        await self.send("22", chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "partner")
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+
+    async def test_registered_private_username_can_be_used_as_partner(self):
+        self.setup_trade_group()
+        self.app.remember_user(22, User(id=22, is_bot=False, first_name="Buyer", username="buyer_test"))
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        await self.send("@buyer_test", chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["partner_id"], 22)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "role")
+
+    async def test_private_drafts_are_isolated_and_start_or_cancel_clears_them(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_START, chat_id=22, user_id=22)
+        await self.send("22", chat_id=11, user_id=11)
+        self.assertEqual(self.app.trade_drafts[11]["step"], "role")
+        self.assertEqual(self.app.trade_drafts[22]["step"], "partner")
+        await self.send("/start", chat_id=11, user_id=11)
+        self.assertNotIn(11, self.app.trade_drafts)
+        self.assertIn(22, self.app.trade_drafts)
+        await self.send("/cancel", chat_id=22, user_id=22)
+        self.assertNotIn(22, self.app.trade_drafts)
+
+    async def test_admin_can_switch_between_trade_wizard_and_group_settings(self):
+        self.setup_trade_group()
+        await self.send(self.app.ADMIN_ADD_GROUP)
+        await self.send(self.app.TRADE_START)
+        self.assertNotIn(1, self.app.admin_waiting_group)
+        self.assertIn(1, self.app.trade_drafts)
+        await self.send(self.app.ADMIN_SETTINGS)
+        self.assertNotIn(1, self.app.trade_drafts)
+        self.assertEqual(self.replies()[-1].reply_markup.keyboard[0][0].text, self.app.ADMIN_GROUPS)
 
 
 if __name__ == "__main__":
