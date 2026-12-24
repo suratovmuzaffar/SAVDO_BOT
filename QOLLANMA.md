@@ -4,6 +4,8 @@
 - `/start USER s USER o NARX` - rollarni aniq ko‘rsatish. `s` — sotuvchi, `o` — oluvchi.
 - `/start USER o USER s NARX` - rollarni teskari tartibda ko‘rsatish.
 - Narxni `100000` yoki `100.000` ko‘rinishida kiriting.
+- Ruxsat berilgan, yangi savdolar bloklanmagan guruhda oddiy foydalanuvchilar ham `/start USER USER NARX` orqali savdo ochishi mumkin. Oddiy foydalanuvchi ochsa, ikkala qatnashchi ham `Roziman` tugmasini bosmaguncha adminlik berilmaydi va to‘lov bosqichi boshlanmaydi. Buyruq yuborishning o‘zi rozilik hisoblanmaydi.
+- `.env`dagi admin, guruh egasi yoki `can_promote_members` huquqiga ega guruh admini savdo ochsa, rozilik tugmasi chiqmaydi: bot qatnashchilarga vaqtinchalik adminlik berib, savdoni darhol to‘lov bosqichiga o‘tkazadi. Bu to‘lov tasdiqlandi degani emas; `/confirm` alohida bajariladi.
 - `/status` - savdo holati va boshlangan sana/vaqt.
 - `/end RAQAM` yoki qatnashchi xabariga reply qilib `/end` - savdoni yakunlaydi.
 - `/cancel RAQAM` yoki qatnashchi xabariga reply qilib `/cancel` - savdoni bekor qiladi; faol savdoda vaqtinchalik adminliklarni ham olib tashlaydi.
@@ -26,4 +28,4 @@ Guruhlar ro‘yxatining pastida doim `+ Guruh qo‘shish` bor. Guruhni tanlab ya
 
 To‘lov kartalarini `.env`da sozlang: `HUMO`, `UZCARD`, `VISA` qiymatlariga karta raqamini, `HUMO_NAME`, `UZCARD_NAME`, `VISA_NAME` qiymatlariga karta egasining ismini yozing. Telefon raqamlarini mos ravishda `HUMO_PAYMENT_PHONE`, `UZCARD_PAYMENT_PHONE`, `VISA_PAYMENT_PHONE` qiymatlarida belgilang. Har bir karta uchun telefonni alohida ko‘rsatish mumkin. Raqami bo‘sh qoldirilgan karta to‘lov xabarida chiqmaydi. Savdo holati o‘zgarganda karta ma’lumotlari yashiriladi.
 
-`.env`dagi `ADMINS` — barcha guruhlarni bot orqali nazorat qiladigan global bot adminlari; ular Telegram guruhida alohida admin bo‘lishi shart emas. Boshqa foydalanuvchi savdo buyruqlarini faqat o‘zi admin bo‘lgan guruhda, `can_promote_members` huquqi bilan ishlata oladi. Har bir savdo guruhida bot ham administrator va `can_promote_members` huquqiga ega bo‘lishi kerak. Admin sozlamalari paneli faqat `.env`dagi `ADMINS` IDlariga ko‘rinadi. Guruh bloklansa, yangi `/start` savdosi ochilmaydi; mavjud savdolarni boshqarish mumkin.
+`.env`dagi `ADMINS` — ruxsatli guruhlarni bot orqali nazorat qiladigan global bot adminlari; ular Telegram guruhida alohida admin bo‘lishi shart emas. Oddiy foydalanuvchi savdo ochishi mumkin; `/confirm`, `/end`, `/cancel`, `/status` boshqaruv buyruqlari esa global admin, guruh egasi yoki `can_promote_members` huquqiga ega guruh admini uchun. Har bir savdo guruhida bot ham administrator va `can_promote_members` huquqiga ega bo‘lishi kerak. Admin sozlamalari paneli faqat `.env`dagi `ADMINS` IDlariga ko‘rinadi. Guruh bloklansa, yangi `/start` savdosi ochilmaydi; mavjud savdolarni boshqarish mumkin.

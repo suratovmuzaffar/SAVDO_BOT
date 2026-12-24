@@ -1,6 +1,7 @@
 """Telegramga ulanmasdan: uv run --with-requirements requirements.txt python -m unittest discover -s tests -v"""
 
 import importlib.util
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,8 @@ class TelegramSession(BaseSession):
         super().__init__()
         self.calls = []
         self.promotion_rights = True
+        self.member_roles = {}
+        self.no_promotion_users = set()
         self.group = Chat(id=-1001234567890, type="supergroup", title="Sinov guruhi")
 
     async def close(self):
@@ -40,7 +43,12 @@ class TelegramSession(BaseSession):
         if name == "GetChat":
             return self.group
         if name == "GetChatMember":
-            return SimpleNamespace(status="administrator", can_promote_members=self.promotion_rights)
+            role = self.member_roles.get(method.user_id, "administrator")
+            return SimpleNamespace(
+                status=role,
+                can_promote_members=self.promotion_rights and method.user_id not in self.no_promotion_users,
+                user=User(id=method.user_id, is_bot=False, first_name=f"User {method.user_id}"),
+            )
         if name == "SendMessage":
             return Message(
                 message_id=len(self.calls), date=datetime.now(timezone.utc),
@@ -263,6 +271,155 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.app.timeout_cancel(*key, wait_seconds=0)
         self.assertEqual(self.session.calls, [])
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PENDING)
+
+    def setup_trade_group(self):
+        self.app.allowed_groups.add(self.session.group.id)
+        self.session.member_roles.update({11: "member", 22: "member", 33: "member"})
+        for user_id in (11, 22, 33):
+            self.app.known_users[f"{self.session.group.id}:name:{user_id}"] = f"User {user_id}"
+        self.app.PAYMENT_CARDS = [("Humo", "0000", "Sinov", "")]
+
+    async def open_trade(self, user_id=11):
+        await self.send("/start 11 s 22 o 100000", chat_id=self.session.group.id, user_id=user_id)
+        return (self.session.group.id, 1)
+
+    async def consent(self, user_id, trade_number=1):
+        await self.feed(callback_query=CallbackQuery(
+            id=f"consent-{user_id}-{self.update_id}",
+            from_user=self.message(user_id=user_id).from_user,
+            chat_instance="trade", message=self.message("savdo", chat_id=self.session.group.id),
+            data=f"savdo_start:{trade_number}",
+        ))
+
+    def promotions(self):
+        return [m for m in self.session.calls if m.__class__.__name__ == "PromoteChatMember" and m.can_manage_chat]
+
+    async def test_ordinary_user_opens_trade_requiring_both_consents(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        deal = self.app.savdo_ma_lumotlari[key]
+        self.assertEqual(deal["status"], self.app.STATUS_PENDING)
+        self.assertTrue(deal["requires_consent"])
+        self.assertEqual(deal["created_by"], 11)
+        self.assertEqual(self.app.pending_deals[key], set())
+        self.assertEqual(self.promotions(), [])
+        self.assertEqual(self.replies()[-1].reply_markup.inline_keyboard[0][0].callback_data, "savdo_start:1")
+        await self.consent(11)
+        self.assertEqual(self.app.pending_deals[key], {11})
+        self.assertEqual(deal["status"], self.app.STATUS_PENDING)
+        self.assertEqual(self.promotions(), [])
+        await self.consent(22)
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertNotIn(key, self.app.pending_deals)
+        self.assertEqual(len(self.promotions()), 2)
+        edits = [m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"]
+        self.assertIsNone(edits[-1].reply_markup)
+        self.assertIn("payment_message_id", deal)
+
+    async def test_env_admin_trade_bypasses_consent_and_persists_payment(self):
+        self.setup_trade_group()
+        key = await self.open_trade(user_id=1)
+        deal = self.app.savdo_ma_lumotlari[key]
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertFalse(deal["requires_consent"])
+        self.assertNotIn(key, self.app.pending_deals)
+        self.assertEqual(len(self.promotions()), 2)
+        self.assertTrue(all(m.reply_markup is None for m in self.replies()))
+        self.assertFalse(any("TASDIQLASHDA" in m.text for m in self.replies()))
+        saved = json.loads(self.app.state_path.read_text(encoding="utf-8"))["deals"][0]
+        self.assertEqual(saved["status"], self.app.STATUS_PAYING)
+        self.assertFalse(saved["requires_consent"])
+        self.assertEqual(saved["created_by"], 1)
+        await self.app.timeout_cancel(*key, wait_seconds=0)
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+
+    async def test_group_admin_with_promotion_rights_bypasses_consent(self):
+        self.setup_trade_group()
+        self.session.member_roles[44] = "administrator"
+        key = await self.open_trade(user_id=44)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+        self.assertFalse(self.app.savdo_ma_lumotlari[key]["requires_consent"])
+
+    async def test_group_owner_bypasses_consent(self):
+        self.setup_trade_group()
+        self.session.member_roles[44] = "creator"
+        key = await self.open_trade(user_id=44)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+
+    async def test_admin_without_promotion_rights_must_get_consent(self):
+        self.setup_trade_group()
+        self.session.member_roles[44] = "administrator"
+        self.session.no_promotion_users.add(44)
+        key = await self.open_trade(user_id=44)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PENDING)
+
+    async def test_outsider_and_duplicate_consent_do_not_start_trade(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.consent(33)
+        self.assertEqual(self.app.pending_deals[key], set())
+        await self.consent(11)
+        await self.consent(11)
+        self.assertEqual(self.app.pending_deals[key], {11})
+        self.assertEqual(self.promotions(), [])
+
+    async def test_parallel_consents_start_trade_only_once(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await asyncio.gather(self.consent(11), self.consent(22), self.consent(22))
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+        self.assertEqual(len(self.promotions()), 2)
+        payment_replies = [m for m in self.replies() if "<code>0000</code>" in m.text]
+        self.assertEqual(len(payment_replies), 1)
+
+    async def test_blocked_group_rejects_new_trades_for_both_user_types(self):
+        self.setup_trade_group()
+        self.app.blocked_groups.add(self.session.group.id)
+        await self.open_trade(user_id=11)
+        await self.open_trade(user_id=1)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertEqual(self.promotions(), [])
+
+    async def test_regular_user_still_cannot_manage_trade(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        for command in ("/confirm 1", "/end 1", "/cancel 1"):
+            await self.send(command, chat_id=self.session.group.id, user_id=11)
+            self.assertIn("Faqat ADMIN", self.replies()[-1].text)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PENDING)
+
+    async def test_missing_bot_rights_prevent_both_trade_flows(self):
+        self.setup_trade_group()
+        self.session.promotion_rights = False
+        await self.open_trade(user_id=1)
+        await self.open_trade(user_id=11)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertEqual(self.promotions(), [])
+
+    async def test_failed_admin_promotion_can_be_cancelled(self):
+        self.setup_trade_group()
+        from unittest.mock import AsyncMock
+        with patch.object(self.app, "grant_permissions", new=AsyncMock(return_value=False)):
+            key = await self.open_trade(user_id=1)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Adminlikda xatolik")
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Bekor qilindi")
+
+    async def test_pending_trade_survives_restart_and_still_requires_both(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.consent(11)
+        self.app.pending_deals.clear()
+        self.app.savdo_ma_lumotlari.clear()
+        self.app.load_state()
+        self.assertEqual(self.app.pending_deals[key], {11})
+        self.assertTrue(self.app.savdo_ma_lumotlari[key]["requires_consent"])
+        await self.consent(22)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+
+    async def test_help_is_available_to_regular_user(self):
+        await self.send("/help", chat_id=11, user_id=11)
+        self.assertIn("Oddiy foydalanuvchi", self.replies()[-1].text)
 
 
 if __name__ == "__main__":

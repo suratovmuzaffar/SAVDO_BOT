@@ -97,6 +97,7 @@ FEE_PERCENT_TEXT = format(SERVICE_FEE_PERCENT.normalize(), "f")
 
 
 STATUS_PENDING = "Tasdiqlanmoqda"
+STATUS_STARTING = "Boshlanmoqda"
 STATUS_PAYING = "To\u2018lanmoqda"
 STATUS_TRADING = "Savdoda"
 TERMINAL_TRADE_STATUSES = {"Bekor qilindi", "Yakunlandi", "To‘liq yakunlandi"}
@@ -116,6 +117,7 @@ allowed_groups = set()
 blocked_groups = set()
 admin_waiting_group = set()
 admin_selected_group = {}
+group_locks = {}
 GROUP_REQUEST_ID = 1741
 ADMIN_SETTINGS = "⚙️ Admin sozlamalari"
 ADMIN_GROUPS = "👥 Ruxsat berilgan guruhlar"
@@ -134,8 +136,13 @@ class AllowedGroupsMiddleware(BaseMiddleware):
         chat = getattr(update, "chat", None)
         if chat is None:
             chat = getattr(getattr(update, "message", None), "chat", None)
-        if chat is not None and chat.type != "private" and chat.id not in allowed_groups:
-            return None
+        if chat is not None and chat.type != "private":
+            if chat.id not in allowed_groups:
+                return None
+            async with group_locks.setdefault(chat.id, asyncio.Lock()):
+                if chat.id not in allowed_groups:
+                    return None
+                return await handler(event, data)
         return await handler(event, data)
 
 
@@ -160,6 +167,7 @@ def load_state():
             status = {
                 "Rozilik kutilmoqda": STATUS_PENDING,
                 "Faol": STATUS_PAYING,
+                STATUS_STARTING: "Adminlikni olishda xatolik",
             }.get(saved_status, saved_status)
             deal = {
                 "sotuvchi_id": int(item["sotuvchi_id"]),
@@ -172,6 +180,8 @@ def load_state():
                 "service_fee": item.get("service_fee"),
                 "total": item.get("total"),
                 "ratings": {str(k): int(v) for k, v in item.get("ratings", {}).items()},
+                "created_by": item.get("created_by"),
+                "requires_consent": item.get("requires_consent", True),
             }
             savdo_ma_lumotlari[deal_key] = deal
             if deal["status"] == STATUS_PENDING:
@@ -205,6 +215,8 @@ def save_state():
                 "service_fee": deal.get("service_fee"),
                 "total": deal.get("total"),
                 "ratings": deal.get("ratings", {}),
+                "created_by": deal.get("created_by"),
+                "requires_consent": deal.get("requires_consent", True),
                 "consented": list(pending_deals.get((chat_id, trade_number), set())),
                 "ended": list(ended_deals.get((chat_id, trade_number), set())),
             })
@@ -358,19 +370,25 @@ async def is_group_member(chat_id: int, user_id: int) -> bool:
 
 load_state()
 # ^ --- BOT SOZLAMMALARI --- ^
+async def is_trade_admin(chat_id: int, user_id: int) -> bool:
+    """Savdoni roziliksiz boshlay oladigan adminni aniqlaydi."""
+    if user_id in ADMINS:
+        return True
+    member = await bot.get_chat_member(chat_id, user_id)
+    return member.status == "creator" or (
+        member.status == "administrator" and getattr(member, "can_promote_members", False)
+    )
+
+
+async def bot_can_manage_trades(chat_id: int) -> bool:
+    member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
+    return member.status == "administrator" and getattr(member, "can_promote_members", False)
+
+
 async def is_admin_or_owner(chat_id: int, user_id: int) -> bool:
-    """Allow global bot admins, or group admins who can promote; bot needs promotion rights too."""
+    """Boshqaruv buyruqlari uchun admin va bot huquqlarini tekshiradi."""
     try:
-        member = await bot.get_chat_member(chat_id, user_id)
-        bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-        is_global_bot_admin = user_id in ADMINS
-        is_group_admin_with_promotion = (
-            member.status == "creator"
-            or (member.status == "administrator" and getattr(member, "can_promote_members", False))
-        )
-        if not is_global_bot_admin and not is_group_admin_with_promotion:
-            return False
-        return bot_member.status == "administrator" and getattr(bot_member, "can_promote_members", False)
+        return await is_trade_admin(chat_id, user_id) and await bot_can_manage_trades(chat_id)
     except Exception as e:
         logging.warning("Admin huquqi tekshirilmadi (chat=%s user=%s): %s", chat_id, user_id, e)
         return False
@@ -482,17 +500,95 @@ async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tr
 async def timeout_cancel(chat_id: int, trade_number: int, wait_seconds: float = 600):
     """10 daqiqa ichida rozilik bermasa savdoni bekor qiladi"""
     await asyncio.sleep(wait_seconds)
-    if chat_id not in allowed_groups:
+    async with group_locks.setdefault(chat_id, asyncio.Lock()):
+        if chat_id not in allowed_groups:
+            return
+        deal_key = (chat_id, trade_number)
+        deal = savdo_ma_lumotlari.get(deal_key)
+        if deal_key in pending_deals and deal and deal.get("status") == STATUS_PENDING:
+            del pending_deals[deal_key]
+            deal["status"] = "Bekor qilindi"
+            save_state()
+            await bot.send_message(
+                chat_id,
+                f"⏳ <b>SAVDO #{trade_number} BEKOR QILINDI</b>\n❌ 10 daqiqada ikkala tomon rozilik bermadi.")
+
+
+async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit_consent: bool = False):
+    """Admin ochgan va ikki tomon tasdiqlagan savdolar uchun yagona boshlash yo‘li.
+
+    Guruh yangilanishlari middleware qulfi ichida ketma-ket bajariladi.
+    """
+    chat_id, trade_number = deal_key
+    deal = savdo_ma_lumotlari[deal_key]
+    if deal["status"] not in (STATUS_PENDING, STATUS_STARTING):
         return
-    deal_key = (chat_id, trade_number)
-    deal = savdo_ma_lumotlari.get(deal_key)
-    if deal_key in pending_deals and deal and deal.get("status") == STATUS_PENDING:
-        del pending_deals[deal_key]
-        deal["status"] = "Bekor qilindi"
+    previous_status = deal["status"]
+    consented = pending_deals.pop(deal_key, None)
+    deal["status"] = STATUS_STARTING
+    if not save_state():
+        deal["status"] = previous_status
+        if consented is not None:
+            pending_deals[deal_key] = consented
+        raise RuntimeError("Savdoni boshlash holatini saqlab bo‘lmadi.")
+    try:
+        promoted = await grant_permissions(
+            chat_id, deal["oluvchi_id"], deal["sotuvchi_id"], trade_number, message,
+        )
+    except Exception:
+        deal["status"] = "Adminlikni olishda xatolik"
         save_state()
-        await bot.send_message(
-            chat_id,
-            f"⏳ <b>SAVDO #{trade_number} BEKOR QILINDI</b>\n❌ 10 daqiqada ikkala tomon rozilik bermadi.")
+        raise
+    deal["status"] = STATUS_PAYING if promoted else "Adminlikda xatolik"
+    if promoted:
+        faol_savdolar.add(deal_key)
+    if not save_state():
+        raise RuntimeError("Savdo holatini saqlab bo‘lmadi. Admin /status orqali holatni tekshirsin.")
+    if not promoted:
+        await message.answer("⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /cancel orqali savdoni bekor qilishi mumkin.")
+        return
+    text = (
+        f"✨ <b>SAVDO #{trade_number} 🟢 TO‘LOVDA</b>\n\n"
+        "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+        f"🧑‍💼 Sotuvchi: {await get_user_info(deal['sotuvchi_id'])}\n"
+        f"🛒 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n"
+        f"💵 Narx: {format_amount(deal['price'])} so‘m\n"
+        f"💼 Xizmat haqi: {format_amount(deal['service_fee'])} so‘m\n"
+        f"💳 To‘lanishi kerak: {format_amount(deal['total'])} so‘m\n\n"
+        "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+        "🎉 Savdo muvaffaqiyatli boshlandi!\n"
+        "📌 Har ikki tomon <a href='https://t.me/sayyax_support/49'>qoidalariga</a> rioya qiling."
+    )
+    if edit_consent:
+        try:
+            await message.edit_text(text, reply_markup=None)
+        except Exception as exc:
+            logging.warning("Rozilik xabari yangilanmadi: %s", exc)
+            announcement = await message.answer(text)
+            deal["message_id"] = announcement.message_id
+            save_state()
+    else:
+        announcement = await message.answer(text)
+        deal["message_id"] = announcement.message_id
+        save_state()
+    if PAYMENT_CARDS:
+        cards_text = "\n".join(
+            f"💳 <b>{html.escape(label)}:</b> <code>{html.escape(number)}</code>"
+            + (f" - <i>{html.escape(name)}</i>" if name else "")
+            + (f" - {html.escape(phone)}" if phone else "")
+            for label, number, name, phone in PAYMENT_CARDS
+        )
+        payment_message = await message.answer(
+            f"✨ <b>SAVDO #{trade_number} 🟢 TO‘LOVDA</b>\n\n"
+            "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+            f"🛒 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n\n"
+            f"{cards_text}\n\n"
+            "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+            f"📨 Tepadagi kartalardan biriga {format_amount(deal['total'])} so‘m o‘tkazing "
+            "va to‘lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
+        )
+        deal["payment_message_id"] = payment_message.message_id
+        save_state()
 # --- SAVDO BOSHLANDI ROZIMISIZ TUGMASI ---
 @dp.callback_query(F.data.startswith("savdo_start:"))
 async def on_savdo_start_clicked(call: types.CallbackQuery):
@@ -521,70 +617,31 @@ async def on_savdo_start_clicked(call: types.CallbackQuery):
             await call.answer("⚠️ SIZ BU SAVDOGA TEGISHLI EMASSIZ!", show_alert=True)
             return
         remember_user(call.message.chat.id, call.from_user)
-        for participant_id in (sotuvchi_id, oluvchi_id):
-            if participant_id != user_id:
-                try:
-                    participant = await bot.get_chat_member(call.message.chat.id, participant_id)
-                    remember_user(call.message.chat.id, participant.user)
-                except Exception:
-                    pass
         if user_id in pending_deals[deal_key]:
             await call.answer("⏳ Siz allaqachon rozilik bildirgansiz.", show_alert=True)
             return
         pending_deals[deal_key].add(user_id)
-        save_state()
+        if not save_state():
+            pending_deals[deal_key].discard(user_id)
+            return await call.answer("Rozilikni saqlab bo‘lmadi. Qayta urinib ko‘ring.", show_alert=True)
+        await call.answer("Rozilik qabul qilindi.")
+        if len(pending_deals[deal_key]) == 2:
+            try:
+                await activate_trade(call.message, deal_key, edit_consent=True)
+            except Exception as exc:
+                if deal["status"] == STATUS_PENDING and deal_key in pending_deals:
+                    pending_deals[deal_key].discard(user_id)
+                    save_state()
+                logging.exception("Savdo #%s boshlanmadi", trade_number)
+                await call.message.answer(f"⚠️ Savdo #{trade_number}: {html.escape(str(exc))}")
+            return
         if pending_deals[deal_key] == {oluvchi_id}:
             text = "🫱 OLUCHI ROZI"
         elif pending_deals[deal_key] == {sotuvchi_id}:
             text = "🫲 SOTUVCHI ROZI"
-        elif pending_deals[deal_key] == {oluvchi_id, sotuvchi_id}:
-            text = "🤝 IKKALA TOMON ROZI"
         new_markup = InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text=text, callback_data=f"savdo_start:{trade_number}")]])
         await call.message.edit_reply_markup(reply_markup=new_markup)
-        await call.answer("Rozilik qabul qilindi.")
-        if len(pending_deals[deal_key]) == 2:
-            promoted = await grant_permissions(call.message.chat.id, oluvchi_id, sotuvchi_id, trade_number, call.message)
-            if promoted:
-                faol_savdolar.add(deal_key)
-                deal["status"] = STATUS_PAYING
-                await call.message.edit_text(
-                    f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
-                    "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                    f"\U0001f9d1\u200d\U0001f4bc Sotuvchi: {await get_user_info(sotuvchi_id)}\n"
-                    f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n"
-                    f"\U0001f4b5 Narx: {format_amount(deal['price'])} so\u2018m\n"
-                    f"\U0001f4bc Xizmat haqi: {format_amount(deal['service_fee'])} so\u2018m\n"
-                    f"\U0001f4b3 To\u2018lanishi kerak: {format_amount(deal['total'])} so\u2018m\n\n"
-                    "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                    "\U0001f389 Savdo muvaffaqiyatli boshlandi!\n"
-                    "\U0001f4cc Har ikki tomon <a href='https://t.me/sayyax_support/49'>qoidalariga</a> rioya qiling.",
-                    reply_markup=new_markup,
-                )
-                if PAYMENT_CARDS:
-                    cards_text = "\n".join(
-                        f"\U0001f4b3 <b>{label}:</b> <code>{html.escape(number)}</code>"
-                        + (f" - <i>{html.escape(name)}</i>" if name else "")
-                        + (f" - {html.escape(phone)}" if phone else "")
-                        for label, number, name, phone in PAYMENT_CARDS
-                    )
-                    payment_message = await call.message.answer(
-                        f"\u2728 <b>SAVDO #{trade_number} \U0001f7e2 TO\u2018LOVDA</b>\n\n"
-                        "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                        f"\U0001f6d2 Oluvchi: {await get_user_info(oluvchi_id)}\n\n"
-                        f"{cards_text}\n\n"
-                        "\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\u2796\n\n"
-                        f"\U0001f4e8 Tepadagi kartalardan biriga {format_amount(deal['total'])} so\u2018m o\u2018tkazing va to\u2018lov chekini ushbu guruhga yuborib @sayyax_garant ni belgilang."
-                    )
-                    deal["payment_message_id"] = payment_message.message_id
-                    save_state()
-            else:
-                deal["status"] = "Adminlikda xatolik"
-                await call.message.answer(
-                    f"\u26a0\ufe0f Savdo boshlanmadi. Bot huquqlarini tekshiring."
-                )
-            del pending_deals[deal_key]
-            save_state()
     except Exception as e:
         await call.answer(f"⚠️ XATOLIK: {str(e)}", show_alert=True)
 # --- SAVDONI BAHOLASH TUGMALARI ---
@@ -827,7 +884,7 @@ async def admin_menu_message(message: types.Message):
 
 @dp.message(Command("start"))
 async def start_savdo(message: types.Message):
-    """Savdo ochib, ikki tomondan rozilik so?raydi."""
+    """Oddiy foydalanuvchida rozilik so‘raydi, admin savdosini darhol boshlaydi."""
     global next_trade_number
     if message.chat.type == "private":
         if message.from_user and message.from_user.id in ADMINS:
@@ -840,9 +897,12 @@ async def start_savdo(message: types.Message):
     remember_group(message.chat)
     if message.chat.id in blocked_groups:
         return await message.answer("⚠️ Bu guruhda yangi savdo boshlash vaqtincha o‘chirilgan.")
-    if not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    if not message.from_user or message.sender_chat:
+        return await message.answer("Savdoni shaxsiy profilingiz nomidan boshlang.")
     try:
+        started_by_admin = await is_trade_admin(message.chat.id, message.from_user.id)
+        if not await bot_can_manage_trades(message.chat.id):
+            return await message.answer("⚠️ Bot admin bo‘lishi va admin qo‘shish huquqiga ega bo‘lishi kerak.")
         parts = command_parts(message)
         args = parts[1:]
         if len(args) < 3:
@@ -941,12 +1001,24 @@ async def start_savdo(message: types.Message):
         trade_number = next_trade_number
         next_trade_number += 1
         deal_key = (message.chat.id, trade_number)
-        pending_deals[deal_key] = set()
         savdo_ma_lumotlari[deal_key] = {
             "sotuvchi_id": seller_id, "oluvchi_id": buyer_id,
-            "status": STATUS_PENDING, "created_at": time.time(),
+            "status": STATUS_STARTING if started_by_admin else STATUS_PENDING,
+            "created_at": time.time(),
             "price": price, "service_fee": service_fee, "total": total,
+            "created_by": message.from_user.id,
+            "requires_consent": not started_by_admin,
         }
+        if not started_by_admin:
+            pending_deals[deal_key] = set()
+        if not save_state():
+            savdo_ma_lumotlari.pop(deal_key, None)
+            pending_deals.pop(deal_key, None)
+            return await message.answer("Savdoni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
+        if started_by_admin:
+            await activate_trade(message, deal_key)
+            return
+        asyncio.create_task(timeout_cancel(message.chat.id, trade_number, 600))
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="\U0001f91d Roziman", callback_data=f"savdo_start:{trade_number}")]])
         trade_message = await message.answer(
             f"\u2728 <b>SAVDO #{trade_number} \U0001f535 TASDIQLASHDA</b>\n\n"
@@ -962,7 +1034,6 @@ async def start_savdo(message: types.Message):
         )
         savdo_ma_lumotlari[deal_key]["message_id"] = trade_message.message_id
         save_state()
-        asyncio.create_task(timeout_cancel(message.chat.id, trade_number, 600))
     except ValueError as e:
         await message.answer(html.escape(str(e)))
     except Exception as e:
@@ -1006,7 +1077,7 @@ async def end_savdo(message: types.Message):
         return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
     try:
         match = resolve_trade_command_target(
-            message, "end", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikni olishda xatolik"}
+            message, "end", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
         )
         if not match:
             return await message.answer("Mos faol savdo topilmadi. Savdo raqamini kiriting yoki qatnashchining xabariga reply qiling.")
@@ -1028,7 +1099,7 @@ async def end_savdo(message: types.Message):
             return
         if deal["status"] in TERMINAL_TRADE_STATUSES:
             return await message.answer(f"✅ SAVDO #{trade_number} allaqachon yakunlangan.")
-        if deal["status"] not in (STATUS_PAYING, STATUS_TRADING, "Adminlikni olishda xatolik"):
+        if deal["status"] not in (STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"):
             return await message.answer(f"⚠️ SAVDO #{trade_number} faol emas (holati: {deal['status']}).")
         sotuvchi_id = deal["sotuvchi_id"]
         oluvchi_id = deal["oluvchi_id"]
@@ -1106,7 +1177,7 @@ async def cancel_trade(message: types.Message):
         return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
     try:
         match = resolve_trade_command_target(
-            message, "cancel", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikni olishda xatolik"}
+            message, "cancel", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
         )
     except ValueError as e:
         return await message.answer(html.escape(str(e)))
@@ -1115,7 +1186,7 @@ async def cancel_trade(message: types.Message):
     deal_key, deal = match
     trade_number = deal_key[1]
 
-    if deal.get("status") in (STATUS_PAYING, STATUS_TRADING, "Adminlikni olishda xatolik"):
+    if deal.get("status") in (STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"):
         demoted = await revoke_permissions(
             message.chat.id, deal["oluvchi_id"], deal["sotuvchi_id"], trade_number, message
         )
@@ -1146,9 +1217,7 @@ async def cancel_trade(message: types.Message):
 # --- YORDAM KOMANDASI ---
 @dp.message(Command("help"))
 async def help_command(message: types.Message):
-    """BARCHA KOMANDALAR RO‘YXATI — FAQAT ADMINLARGA"""
-    if not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    """Savdo boshlash bo‘yicha barcha foydalanuvchilar uchun yordam."""
     help_text = """
 \u2728 <b>SAVDO BOTI</b>
 
@@ -1161,6 +1230,10 @@ Oluvchi va sotuvchi. Narx: 100000 yoki 100.000
 \U0001f464 USER - ID, @username yoki profil havolasi
 s - sotuvchi | o - oluvchi
 
+Oddiy foydalanuvchi ochgan savdoda ikkala tomon ham «Roziman» tugmasini bosishi kerak.
+Admin ochgan savdo rozilik so‘ralmasdan to‘lov bosqichiga o‘tadi.
+
+Quyidagi boshqaruv buyruqlari faqat adminlar uchun:
 \U0001f3c1 <code>/end RAQAM</code> - savdoni yakunlash yoki yakunlash tasdig‘ini kutayotgan savdoni admin sifatida to‘liq yopish
 <code>/confirm</code> - chek xabariga reply qilib, savdoni SAVDODA bosqichiga o‘tkazish
 <code>/cancel RAQAM</code> - savdoni bekor qilish
