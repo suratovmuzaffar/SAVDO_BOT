@@ -74,6 +74,12 @@ try:
         raise InvalidOperation
 except InvalidOperation:
     SERVICE_FEE_PERCENT = Decimal("10")
+try:
+    SERVICE_FEE_MIN = int(os.getenv("SERVICE_FEE_MIN", "10000").strip())
+    if SERVICE_FEE_MIN < 0:
+        raise ValueError
+except ValueError:
+    raise RuntimeError("SERVICE_FEE_MIN manfiy bo‘lmagan butun son bo‘lishi kerak.") from None
 
 
 def parse_price(value: str) -> int:
@@ -88,7 +94,7 @@ def parse_price(value: str) -> int:
 
 def calculate_service_fee(price: int) -> int:
     fee = Decimal(price) * SERVICE_FEE_PERCENT / Decimal(100)
-    return int(fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return max(SERVICE_FEE_MIN, int(fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
 
 
 def format_amount(amount: int) -> str:
@@ -1240,6 +1246,7 @@ async def show_trade_step(message: types.Message, draft: dict):
         )
         return await message.answer(
             f"⚠️ <b>Xizmat haqi: savdo summasining {percent}%i.</b>\n"
+            f"Minimal xizmat haqi: <b>{format_amount(SERVICE_FEE_MIN)} so‘m</b>. Hisoblangan foiz bundan kam bo‘lsa, minimal xizmat haqi olinadi.\n"
             "Xizmat haqi kiritgan summangiz ustiga qo‘shiladi va jami to‘lovni oluvchi to‘laydi.\n\n"
             "💵 Savdo summasini so‘mda yuboring.\n"
             "100000, 100.000 yoki 100 000 — barchasi 100 000 so‘m deb olinadi.\n\n"

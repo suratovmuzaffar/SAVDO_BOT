@@ -83,7 +83,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.app = importlib.util.module_from_spec(spec)
         # Real .env/state are never loaded: copied module has its own directory.
         with patch.dict(os.environ, {
-            "BOT_TOKEN": "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk", "ADMINS": "1,2",
+            "BOT_TOKEN": "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk", "ADMINS": "1,2", "SERVICE_FEE_MIN": "10000",
         }):
             spec.loader.exec_module(self.app)
         await self.app.bot.session.close()
@@ -824,8 +824,32 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.TRADE_BUYER, chat_id=11, user_id=11)
         warning = self.replies()[-1].text
         self.assertIn("12.5%", warning)
+        self.assertIn("Minimal xizmat haqi", warning)
+        self.assertIn("10 000", warning)
         self.assertIn("ustiga qo‘shiladi", warning)
         self.assertEqual(self.app.trade_invites, {})
+
+    async def test_minimum_service_fee_and_custom_configuration(self):
+        from decimal import Decimal
+        self.app.SERVICE_FEE_PERCENT = Decimal("10")
+        for price, expected in ((1, 10000), (50000, 10000), (99999, 10000), (100000, 10000), (200000, 20000)):
+            self.assertEqual(self.app.calculate_service_fee(price), expected)
+        self.app.SERVICE_FEE_MIN = 15000
+        self.assertEqual(self.app.calculate_service_fee(50000), 15000)
+        self.app.SERVICE_FEE_MIN = 0
+        self.assertEqual(self.app.calculate_service_fee(50000), 5000)
+
+    async def test_minimum_fee_is_saved_in_invite_and_trade_total(self):
+        self.setup_trade_group()
+        for value in (self.app.TRADE_START, self.app.TRADE_BUYER, "50000"):
+            await self.send(value, chat_id=11, user_id=11)
+        token, invite = self.app.active_invite(11)
+        self.assertEqual(invite["service_fee"], 10000)
+        self.app.SERVICE_FEE_MIN = 25000
+        await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        deal = self.app.savdo_ma_lumotlari[(self.session.group.id, invite["trade_number"])]
+        self.assertEqual(deal["service_fee"], 10000)
+        self.assertEqual(deal["total"], 60000)
 
     async def test_invalid_or_too_large_amount_can_be_corrected_once(self):
         self.setup_trade_group()

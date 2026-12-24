@@ -67,7 +67,7 @@ Ruxsat ro‘yxatiga qo‘lda qo‘shilmagan guruhlarda bot hech qanday buyruq, x
 
 Guruhlar ro‘yxatining pastida doim `+ Guruh qo‘shish` bor. Guruhni tanlab yangi savdolarni bloklash/ochish, ruxsatni olib tashlash yoki guruhdan chiqish mumkin. Yopilmagan savdolari bor guruhdan ruxsatni olib tashlash yoki chiqishdan oldin savdolarni yakunlang.
 
-`.env`dagi `SERVICE_FEE_PERCENT=10` xizmat haqini 10% qilib belgilaydi. Savdo tasdiqlangach, to‘lov xabarida narx, xizmat haqi va jami summa ko‘rsatiladi.
+`.env`dagi `SERVICE_FEE_PERCENT=10` xizmat haqini 10% qilib belgilaydi. `SERVICE_FEE_MIN=10000` — minimal xizmat haqi: hisoblangan foiz 10 000 so‘mdan kam bo‘lsa, 10 000 so‘m olinadi. Masalan, 50 000 so‘mlik savdo uchun xizmat haqi 10 000, jami 60 000 so‘m; 200 000 so‘mlik savdo uchun xizmat haqi 20 000, jami 220 000 so‘m. Bu savdo narxining minimal chegarasi emas. Minimal xizmat haqini o‘zgartirish uchun `SERVICE_FEE_MIN`ni yangilab botni qayta ishga tushiring; `0` minimal xizmat haqini o‘chiradi. Avval yaratilgan taklif va savdolarda kelishilgan xizmat haqi saqlanadi. Summa kiritishdan oldin foiz va minimal xizmat haqi ko‘rsatiladi.
 
 To‘lov kartalarini `.env`da sozlang: `HUMO`, `UZCARD`, `VISA` qiymatlariga karta raqamini, `HUMO_NAME`, `UZCARD_NAME`, `VISA_NAME` qiymatlariga karta egasining ismini yozing. Telefon raqamlarini mos ravishda `HUMO_PAYMENT_PHONE`, `UZCARD_PAYMENT_PHONE`, `VISA_PAYMENT_PHONE` qiymatlarida belgilang. Har bir karta uchun telefonni alohida ko‘rsatish mumkin. Raqami bo‘sh qoldirilgan karta to‘lov xabarida chiqmaydi. Savdo holati o‘zgarganda karta ma’lumotlari yashiriladi.
 
