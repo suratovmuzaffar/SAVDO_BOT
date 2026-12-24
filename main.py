@@ -204,6 +204,9 @@ def load_state():
                 "invite_token": item.get("invite_token"),
                 "admin_tracking": bool(item.get("admin_tracking", False)),
                 "temporary_admins": list(map(int, item.get("temporary_admins", []))),
+                "confirmed_receipt_message_id": item.get("confirmed_receipt_message_id"),
+                "confirmed_by": item.get("confirmed_by"),
+                "confirmed_at": item.get("confirmed_at"),
             }
             savdo_ma_lumotlari[deal_key] = deal
             if deal["status"] == STATUS_PENDING:
@@ -245,6 +248,9 @@ def save_state():
                 "invite_token": deal.get("invite_token"),
                 "admin_tracking": deal.get("admin_tracking", False),
                 "temporary_admins": deal.get("temporary_admins", []),
+                "confirmed_receipt_message_id": deal.get("confirmed_receipt_message_id"),
+                "confirmed_by": deal.get("confirmed_by"),
+                "confirmed_at": deal.get("confirmed_at"),
                 "consented": list(pending_deals.get((chat_id, trade_number), set())),
                 "ended": list(ended_deals.get((chat_id, trade_number), set())),
             })
@@ -627,9 +633,9 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
     if promoted:
         faol_savdolar.add(deal_key)
     if not save_state():
-        raise RuntimeError("Savdo holatini saqlab bo‘lmadi. Admin /status orqali holatni tekshirsin.")
+        raise RuntimeError("Savdo holatini saqlab bo‘lmadi. Admin /holat orqali holatni tekshirsin.")
     if not promoted:
-        await bot.send_message(chat_id, "⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /cancel orqali savdoni bekor qilishi mumkin.")
+        await bot.send_message(chat_id, "⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /tugatish orqali xatoli savdoni yopishi mumkin.")
         return
     text = (
         f"✨ <b>SAVDO #{trade_number} 🔵 TASDIQLASHDA</b>\n\n"
@@ -1216,7 +1222,7 @@ async def is_private_trade_input(message: types.Message):
     )
 
 
-@dp.message(F.chat.type == "private", Command("cancel"))
+@dp.message(F.chat.type == "private", Command("bekor"))
 async def cancel_private_trade_command(message: types.Message):
     await cancel_private_trade(message)
 
@@ -1465,9 +1471,9 @@ async def admin_menu_message(message: types.Message):
     await message.answer("Menyudan kerakli bo‘limni tanlang.", reply_markup=admin_home_keyboard())
 
 
-@dp.message(Command("start"))
+@dp.message(Command("start", "boshlash"))
 async def start_savdo(message: types.Message):
-    """Shaxsiy menyuni ochadi; guruhdagi /start faqat adminlar uchun."""
+    """Shaxsiy menyuni ochadi; guruhdagi /boshlash faqat adminlar uchun."""
     if message.chat.type == "private":
         if not message.from_user:
             return
@@ -1499,35 +1505,11 @@ async def start_savdo(message: types.Message):
         args = parts[1:]
         if len(args) < 3:
             return await message.answer(
-                "Foydalanish: /start USER [s|o] USER [s|o] NARX\n"
-                "Misol: /start @seller s @buyer o 100.000"
+                "Foydalanish: /boshlash OLUVCHI_ID SOTUVCHI_ID NARX\n"
+                "Misol: /boshlash 123456789 987654321 100000"
             )
-
-        first_user = args[0]
-        index = 1
-        first_role = None
-        # Explicit optional role marker is recognized only before the amount.
-        # With `/start USER USER 100000`, the final token is always the price.
-        role_codes = {"s": 1, "o": 2, "1": 1, "2": 2}
-        if index < len(args) and args[index].lower() in role_codes:
-            first_role = role_codes[args[index].lower()]
-            index += 1
-        if index >= len(args):
-            return await message.answer("Ikkinchi qatnashchi va narxni kiriting.")
-        second_user = args[index]
-        index += 1
-
-        second_role = None
-        if index < len(args) - 1:
-            candidate = args[index].lower()
-            if candidate in role_codes:
-                second_role = role_codes[candidate]
-                index += 1
-        if index != len(args) - 1:
-            return await message.answer(
-                "Foydalanish: /start USER [s|o] USER [s|o] NARX"
-            )
-        price = parse_price(args[index])
+        first_user, second_user = args[:2]
+        price = parse_price(" ".join(args[2:]))
 
         resolved_users = []
         missing_members = []
@@ -1546,51 +1528,52 @@ async def start_savdo(message: types.Message):
                 "➖➖➖➖➖➖➖➖➖➖➖\n\n"
                 + "\n".join(f"🧑‍💼 Foydalanuvchi: {member}" for member in missing_members)
                 + "\n\n➖➖➖➖➖➖➖➖➖➖➖\n\n"
-                "💫 Savdoda ishtirok etish uchun @savdochi_robot botga /start bosishingiz "
+                "💫 Savdoda ishtirok etish uchun @savdochi_robot botga /boshlash yuborishingiz "
                 "yoki ID’ingizni @sayyax_garant ga yuborishingiz lozim."
             )
-        first_id, second_id = resolved_users
-        if first_id == second_id:
+        buyer_id, seller_id = resolved_users
+        if buyer_id == seller_id:
             return await message.answer("Ikki xil qatnashchi kiriting.")
-        if first_role is None and second_role is None:
-            first_role, second_role = 1, 2
-        elif first_role is None:
-            first_role = 3 - second_role
-        elif second_role is None:
-            second_role = 3 - first_role
-        elif first_role == second_role:
-            return await message.answer("Bittasi sotuvchi (s), bittasi oluvchi (o) bo‘lsin.")
-
-        seller_id = first_id if first_role == 1 else second_id
-        buyer_id = first_id if first_role == 2 else second_id
         await create_trade(message, message.chat.id, seller_id, buyer_id, price)
     except ValueError as e:
         await message.answer(html.escape(str(e)))
     except Exception as e:
         await message.answer(f"Xatolik: {html.escape(str(e))}")
 
-def resolve_trade_command_target(message: types.Message, command: str, allowed_statuses: set[str]):
+def resolve_trade_command_target(message: types.Message, command: str, allowed_statuses: set[str] | None):
     """Buyruq raqami yoki reply qilingan qatnashchi bo‘yicha bitta savdoni aniqlaydi."""
     parts = command_parts(message)
-    trade_number = None
+    number = None
     if len(parts) == 2 and parts[1].lstrip("#").isdigit():
-        trade_number = int(parts[1].lstrip("#"))
+        number = int(parts[1].lstrip("#"))
     elif len(parts) != 1:
-        raise ValueError(f"Format: /{command} [SAVDO_RAQAMI] yoki savdo qatnashchisining xabariga reply qiling.")
+        raise ValueError(f"Format: /{command} [SAVDO_RAQAMI yoki QATNASHCHI_ID] yoki qatnashchining xabariga reply qiling.")
 
     replied_user = message.reply_to_message.from_user if message.reply_to_message else None
     replied_message_id = message.reply_to_message.message_id if message.reply_to_message else None
+    group_deals = [(key, deal) for key, deal in savdo_ma_lumotlari.items() if key[0] == message.chat.id]
+    exact = []
+    if number is not None:
+        exact = [(key, deal) for key, deal in group_deals if key[1] == number]
+        group_deals = exact if exact or parts[1].startswith("#") else [
+            (key, deal) for key, deal in group_deals
+            if number in (deal.get("sotuvchi_id"), deal.get("oluvchi_id"))
+        ]
     candidates = [
-        (key, deal) for key, deal in savdo_ma_lumotlari.items()
-        if key[0] == message.chat.id
-        and deal.get("status") in allowed_statuses
-        and (trade_number is None or key[1] == trade_number)
+        (key, deal) for key, deal in group_deals
+        if (allowed_statuses is None or deal.get("status") in allowed_statuses)
         and (
             replied_message_id is None
             or deal.get("message_id") == replied_message_id
+            or deal.get("payment_message_id") == replied_message_id
+            or deal.get("confirmed_receipt_message_id") == replied_message_id
             or (replied_user is not None and replied_user.id in (deal.get("sotuvchi_id"), deal.get("oluvchi_id")))
         )
     ]
+    if allowed_statuses is None and (number is None or (not exact and not parts[1].startswith("#"))):
+        paying = [(key, deal) for key, deal in candidates if deal.get("status") == STATUS_PAYING]
+        active = [(key, deal) for key, deal in candidates if deal.get("status") not in TERMINAL_TRADE_STATUSES]
+        candidates = paying or active or candidates
     if not candidates:
         return None
     if len(candidates) > 1:
@@ -1598,7 +1581,7 @@ def resolve_trade_command_target(message: types.Message, command: str, allowed_s
         raise ValueError(f"Bir nechta mos savdo topildi: {numbers}. Buyruqqa savdo raqamini qo‘shing.")
     return candidates[0]
 
-@dp.message(Command("end"))
+@dp.message(Command("tugatish", "end"))
 async def end_savdo(message: types.Message):
     """Savdo raqami orqali savdoni yakunlaydi va adminlikni oladi."""
     if message.chat.type not in ("group", "supergroup"):
@@ -1607,7 +1590,7 @@ async def end_savdo(message: types.Message):
         return
     try:
         match = resolve_trade_command_target(
-            message, "end", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
+            message, "tugatish", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
         )
         if not match:
             return await message.answer("Mos faol savdo topilmadi. Savdo raqamini kiriting yoki qatnashchining xabariga reply qiling.")
@@ -1661,7 +1644,7 @@ async def end_savdo(message: types.Message):
     except Exception as e:
         await message.answer(f"⚠️ XATOLIK: {html.escape(str(e))}")
 
-@dp.message(Command("confirm"))
+@dp.message(Command("tushdi", "confirm"))
 async def confirm_payment(message: types.Message):
     """Tasdiqlangan chekga reply qilib, to‘lovdagi savdoni SAVDODA bosqichiga o‘tkazadi."""
     if message.chat.type not in ("group", "supergroup"):
@@ -1669,7 +1652,7 @@ async def confirm_payment(message: types.Message):
     if not await require_bot_admin(message):
         return
     try:
-        match = resolve_trade_command_target(message, "confirm", {STATUS_PAYING})
+        match = resolve_trade_command_target(message, "tushdi", None)
     except ValueError as e:
         return await message.answer(html.escape(str(e)))
     if not match:
@@ -1677,13 +1660,15 @@ async def confirm_payment(message: types.Message):
             "⚠️ To‘lovdagi mos savdo topilmadi. Savdo raqamini kiriting yoki savdo qatnashchisining chek/xabariga reply qiling."
         )
     (chat_id, trade_number), deal = match
+    if deal["status"] != STATUS_PAYING:
+        return await message.answer("⚠️ /tushdi faqat to‘lov bosqichidagi savdoda ishlaydi.")
     receipt = message.reply_to_message
-    if receipt and receipt.from_user and receipt.from_user.id != deal.get("oluvchi_id"):
-        return await message.answer("⚠️ /confirm uchun oluvchining chek xabariga reply qiling.")
     deal["status"] = STATUS_TRADING
     await redact_payment_message(chat_id, deal, trade_number)
-    if receipt:
+    if receipt and receipt.from_user and receipt.from_user.id == deal["oluvchi_id"]:
         deal["confirmed_receipt_message_id"] = receipt.message_id
+    deal["confirmed_by"] = message.from_user.id
+    deal["confirmed_at"] = time.time()
     save_state()
     seller_id = deal["sotuvchi_id"]
     try:
@@ -1698,7 +1683,7 @@ async def confirm_payment(message: types.Message):
         "➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🛍️ Mahsulotni oluvchiga o‘tkazib berishingiz mumkin va sizga {format_amount(deal['price'])} so‘m miqdorida pul o‘tkaziladi."
     )
-@dp.message(Command("cancel"))
+@dp.message(Command("tushmadi", "cancel"))
 async def cancel_trade(message: types.Message):
     """Savdoni bekor qiladi va faol savdoda vaqtinchalik adminlikni olib tashlaydi."""
     if message.chat.type not in ("group", "supergroup"):
@@ -1707,7 +1692,7 @@ async def cancel_trade(message: types.Message):
         return
     try:
         match = resolve_trade_command_target(
-            message, "cancel", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
+            message, "tushmadi", None
         )
     except ValueError as e:
         return await message.answer(html.escape(str(e)))
@@ -1715,6 +1700,8 @@ async def cancel_trade(message: types.Message):
         return await message.answer("Mos faol savdo topilmadi. Savdo raqamini kiriting yoki qatnashchining xabariga reply qiling.")
     deal_key, deal = match
     trade_number = deal_key[1]
+    if deal["status"] != STATUS_PAYING:
+        return await message.answer("⚠️ /tushmadi faqat to‘lov bosqichidagi savdoda ishlaydi. Boshqa faol yoki xatoli savdoni /tugatish bilan yoping.")
 
     if deal.get("status") in (STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"):
         demoted = await revoke_permissions(
@@ -1745,7 +1732,7 @@ async def cancel_trade(message: types.Message):
     await message.answer(f"❌ <b>Savdo #{trade_number} bekor qilindi.</b>")
 
 # --- YORDAM KOMANDASI ---
-@dp.message(Command("help"))
+@dp.message(Command("yordam", "help"))
 async def help_command(message: types.Message):
     """Savdo boshlash bo‘yicha barcha foydalanuvchilar uchun yordam."""
     if message.chat.type != "private" and not await require_bot_admin(message):
@@ -1753,7 +1740,7 @@ async def help_command(message: types.Message):
     help_text = """
 \u2728 <b>SAVDO BOTI</b>
 
-Botga shaxsiy chatda /start yuboring va «🛍 Savdo boshlash» tugmasini bosing.
+Botga shaxsiy chatda /boshlash yuboring va «🛍 Savdo boshlash» tugmasini bosing.
 Guruh bitta bo‘lsa avtomatik tanlanadi; bir nechta bo‘lsa o‘zingiz tanlaysiz.
 O‘z rolingiz va summani kiriting. Bot bergan taklif havolasini sherigingizga yuboring.
 Sherigingiz havolani ochgach savdo tanlangan guruhda ochiladi. Username yoki ID kiritish shart emas.
@@ -1763,23 +1750,25 @@ Sherigingiz havolani ochgach, ikkala qatnashchiga guruhda vaqtinchalik adminlik 
 Admin savdosida faqat summa kiritiladi va sotuvchi/oluvchi uchun ikkita havola beriladi.
 
 Guruhda quyidagi buyruq bilan savdo ochish faqat adminlar uchun:
-\U0001f6cd <code>/start USER s USER o NARX</code>
-Sotuvchi va oluvchi. Misol: <code>/start @seller s @buyer o 100.000</code>
-
-\U0001f6cd <code>/start USER o USER s NARX</code>
-Oluvchi va sotuvchi. Narx: 100000 yoki 100.000
+\U0001f6cd <code>/boshlash OLUVCHI_ID SOTUVCHI_ID NARX</code>
+Birinchi ID — oluvchi, ikkinchi ID — sotuvchi.
+Misol: <code>/boshlash 123456789 987654321 100000</code>
+Narx: 100000, 100.000 yoki 100 000. o/s belgilari kerak emas.
 
 \U0001f464 USER - ID, @username yoki profil havolasi
-s - sotuvchi | o - oluvchi
 
-Yangi savdolarda alohida «Roziman» bosqichi yo‘q. To‘lov tasdig‘i uchun admin /confirm buyrug‘ini ishlatadi.
+Yangi savdolarda alohida «Roziman» bosqichi yo‘q.
 
 Quyidagi boshqaruv buyruqlari faqat adminlar uchun:
-\U0001f3c1 <code>/end RAQAM</code> - savdoni yakunlash yoki yakunlash tasdig‘ini kutayotgan savdoni admin sifatida to‘liq yopish
-<code>/confirm</code> - chek xabariga reply qilib, savdoni SAVDODA bosqichiga o‘tkazish
-<code>/cancel RAQAM</code> - savdoni bekor qilish
-\U0001f4ca <code>/status</code> - savdolar holati
+\U0001f3c1 <code>/tugatish [ID]</code> - faol yoki xatoli savdoni yakunlash
+<code>/tushdi [ID]</code> - pul tushganini tasdiqlash; faqat to‘lov bosqichida
+<code>/tushmadi [ID]</code> - to‘lovdagi savdoni bekor qilish; faqat to‘lov bosqichida
+ID o‘rniga savdo raqami yoki qatnashchi Telegram IDsini yozing.
+Yoki qatnashchi/chek/savdo xabariga reply qilib buyruq yuboring.
+\U0001f4ca <code>/holat</code> - savdolar holati
 \U0001f194 <code>/id</code> - Telegram ID
+<code>/yordam</code> - qo‘llanma
+Shaxsiy chatdagi <code>/bekor</code> faqat o‘z shaklingiz yoki hali boshlanmagan taklifingizni bekor qiladi.
 """
     if not message.from_user or message.from_user.id not in ADMINS:
         help_text = help_text.split("Guruhda quyidagi buyruq", 1)[0]
@@ -1835,7 +1824,7 @@ async def admin_panel_callback(call: types.CallbackQuery):
     await send_admin_groups(message)
 
 
-@dp.message(Command("status"))
+@dp.message(Command("holat", "status"))
 async def status_command(message: types.Message):
     """Joriy guruhdagi kutilayotgan va faol savdolarni raqamlari bilan ko‘rsatadi."""
     if not await require_bot_admin(message):

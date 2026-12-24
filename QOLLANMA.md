@@ -1,17 +1,18 @@
 ﻿# Savdo bot
 
-- `/start USER USER NARX` - 1-qatnashchi sotuvchi, 2-qatnashchi oluvchi.
-- `/start USER s USER o NARX` - rollarni aniq ko‘rsatish. `s` — sotuvchi, `o` — oluvchi.
-- `/start USER o USER s NARX` - rollarni teskari tartibda ko‘rsatish.
+- `/boshlash OLUVCHI_ID SOTUVCHI_ID NARX` — birinchi ID doim oluvchi, ikkinchi ID sotuvchi. `o/s` belgilari ishlatilmaydi. Misol: `/boshlash 123456789 987654321 100000`.
+- `/yordam` — qo‘llanma. `/holat` — savdolar holati.
 - Narxni `100000`, `100.000`, `100,000` yoki shaxsiy chatda `100 000 so‘m` ko‘rinishida kiriting. Barchasi `100 000 so‘m` sifatida ko‘rsatiladi. Narx musbat butun so‘m bo‘lishi kerak; `1` so‘m ham qabul qilinadi.
-- Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/start` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/start USER USER NARX` orqali savdo ochish faqat adminlar uchun.
-- Guruhdagi savdo va boshqaruv buyruqlarini faqat `.env`dagi `ADMINS` ishlatadi. Guruh egasi yoki boshqa Telegram admini bo‘lishning o‘zi ruxsat bermaydi. To‘lov tasdig‘i uchun `/confirm` alohida bajariladi.
-- `/status` - savdo holati va boshlangan sana/vaqt.
-- `/end RAQAM` yoki qatnashchi xabariga reply qilib `/end` - savdoni yakunlaydi.
-- `/cancel RAQAM` yoki qatnashchi xabariga reply qilib `/cancel` - savdoni bekor qiladi; faol savdoda vaqtinchalik adminliklarni ham olib tashlaydi.
-- Chek yoki oluvchining xabariga reply qilib `/confirm`, yoxud `/confirm RAQAM` - to‘lovni tasdiqlab savdoni `SAVDODA` bosqichiga o‘tkazadi.
+- Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/boshlash` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/boshlash USER USER NARX` orqali savdo ochish faqat adminlar uchun.
+- Guruhdagi savdo va boshqaruv buyruqlarini faqat `.env`dagi `ADMINS` ishlatadi. Guruh egasi yoki boshqa Telegram admini bo‘lishning o‘zi ruxsat bermaydi. To‘lov tasdig‘i uchun `/tushdi` alohida bajariladi.
+- `/holat` - savdo holati va boshlangan sana/vaqt.
+- `/tugatish [ID]` yoki qatnashchi xabariga reply qilib `/tugatish` — faol yoki xatoli savdoni yakunlaydi, vaqtinchalik adminliklarni oladi.
+- `/tushmadi [ID]` yoki qatnashchi/savdo xabariga reply qilib `/tushmadi` — faqat to‘lov bosqichidagi savdoni bekor qiladi va vaqtinchalik adminliklarni oladi.
+- `/tushdi [ID]` yoki qatnashchi/chek/savdo xabariga reply qilib `/tushdi` — faqat to‘lov bosqichida ishlaydi va savdoni `SAVDODA` bosqichiga o‘tkazadi.
+- `ID` savdo raqami yoki qatnashchining Telegram IDsi bo‘lishi mumkin. Bir xil son ikkala ma’noga mos kelsa, savdo raqami ustun. `#RAQAM` faqat savdo raqamini bildiradi. Guruhda bitta mos faol savdo bo‘lsa IDni yozmaslik ham mumkin; bir nechta mos savdo bo‘lsa bot aniqlik so‘raydi.
+- `/tushdi`dan keyin `/tushmadi` ishlamaydi. Xatoli savdoda adminlikni olishni qayta urinish uchun `/tugatish ID` ishlatiladi. Inglizcha boshqaruv aliaslari ham shu cheklovlarga bo‘ysunadi.
 - `/id` - faqat bot adminlari uchun: o‘z ID sini ko‘rsatadi; `/id @username` yoki foydalanuvchi xabariga reply qilib `/id` - bot taniydigan foydalanuvchining ID sini chiqaradi.
-- Shaxsiy chatdagi `/start` oddiy foydalanuvchiga `🛍 Savdo boshlash` tugmasini chiqaradi. `.env`dagi `ADMINS` uchun qo‘shimcha `🛍 Savdo boshlash (Admin)` va `⚙️ Admin sozlamalari` tugmalari bor.
+- Shaxsiy chatdagi `/boshlash` oddiy foydalanuvchiga `🛍 Savdo boshlash` tugmasini chiqaradi. `.env`dagi `ADMINS` uchun qo‘shimcha `🛍 Savdo boshlash (Admin)` va `⚙️ Admin sozlamalari` tugmalari bor.
 
 ## Shaxsiy chatda savdo ochish
 
@@ -28,11 +29,11 @@ Guruh taklif kartasining ichida `👥 Savdo guruh: ...` qatorida ko‘rsatiladi,
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 
-Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtinchalik adminlik beriladi. Sotuvchiga `SOTUVCHI #RAQAM`, oluvchiga `OLUVCHI #RAQAM` unvoni qo‘yiladi va savdo darhol to‘lov bosqichiga o‘tadi. Guruhdagi xabarda ikkala qatnashchining bosiladigan profil havolalari ko‘rsatiladi. Oddiy foydalanuvchi va admin yaratgan yangi savdolarda qo‘shimcha tasdiqlash bloki yoki `Roziman` tugmasi chiqmaydi. Pul tushganini admin `/confirm` orqali alohida tasdiqlaydi.
+Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtinchalik adminlik beriladi. Sotuvchiga `SOTUVCHI #RAQAM`, oluvchiga `OLUVCHI #RAQAM` unvoni qo‘yiladi va savdo darhol to‘lov bosqichiga o‘tadi. Guruhdagi xabarda ikkala qatnashchining bosiladigan profil havolalari ko‘rsatiladi. Oddiy foydalanuvchi va admin yaratgan yangi savdolarda qo‘shimcha tasdiqlash bloki yoki `Roziman` tugmasi chiqmaydi. Pul tushganini admin `/tushdi` orqali alohida tasdiqlaydi.
 
-Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Taklifni bekor qilish` yoki shaxsiy `/cancel` bilan uni bekor qilish mumkin. Har bir foydalanuvchida bir vaqtning o‘zida bitta faol kutayotgan taklif bo‘ladi. Sherik qo‘shilgandan keyin ochilgan savdoni guruhda admin boshqaradi.
+Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Taklifni bekor qilish` yoki shaxsiy `/bekor` bilan uni bekor qilish mumkin. Har bir foydalanuvchida bir vaqtning o‘zida bitta faol kutayotgan taklif bo‘ladi. Sherik qo‘shilgandan keyin ochilgan savdoni guruhda admin boshqaradi.
 
-Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/cancel` bilan shaklni bekor qilish mumkin. `/start` shaklni tozalab bosh menyuga qaytaradi. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
+Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/bekor` bilan shaklni bekor qilish mumkin. `/boshlash` shaklni tozalab bosh menyuga qaytaradi. Telegram taklif havolalari uchun `/start` ham saqlangan. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
 
 ## Admin ikki qatnashchi uchun savdo ochishi
 
@@ -46,18 +47,18 @@ Bir odam ikkala rolni egallay olmaydi va band rolga boshqa odam qo‘shila olmay
 
 ## Boshqaruv ruxsatlari
 
-Yagona boshqaruv ruxsati `.env`dagi `ADMINS` ro‘yxatidir. Telegram guruhidagi `creator`, `administrator` maqomi yoki `can_promote_members` huquqi botni boshqarishga ruxsat bermaydi. `.env`dagi admin guruhda oddiy a’zo bo‘lsa ham `/start ...`, `/confirm`, `/end`, `/cancel`, `/status`, `/id` va guruhdagi `/help` buyruqlarini ishlata oladi. Anonim guruh nomidan yuborilgan buyruqning haqiqiy egasini tekshirib bo‘lmagani uchun admin buyruqlarini shaxsiy profilingiz nomidan yuboring.
+Yagona boshqaruv ruxsati `.env`dagi `ADMINS` ro‘yxatidir. Telegram guruhidagi `creator`, `administrator` maqomi yoki `can_promote_members` huquqi botni boshqarishga ruxsat bermaydi. `.env`dagi admin guruhda oddiy a’zo bo‘lsa ham `/boshlash ...`, `/tushdi`, `/tugatish`, `/tushmadi`, `/holat`, `/id` va guruhdagi `/yordam` buyruqlarini ishlata oladi. Anonim guruh nomidan yuborilgan buyruqning haqiqiy egasini tekshirib bo‘lmagani uchun admin buyruqlarini shaxsiy profilingiz nomidan yuboring.
 
 Botning o‘z Telegram huquqlari alohida tekshiriladi. Qatnashchiga vaqtinchalik adminlik berish va uni qaytarib olish uchun bot guruhda admin va `can_promote_members` huquqiga ega bo‘lishi kerak. Bot huquqi yetishmasa, xabar aynan botning huquqiga tegishli bo‘ladi. `.env`dagi adminning Telegram admini emasligi sabab boshqaruv rad etilmaydi.
 
-Savdo qatnashchisi avvaldan guruh administratori yoki egasi bo‘lsa, uning huquq va unvoni o‘zgartirilmaydi. Savdo uchun yangi berilgan vaqtinchalik adminliklar alohida saqlanadi va yakunda faqat ular olinadi. Olib tashlashda xato bo‘lsa, yozuv saqlanadi va admin `/cancel` yoki `/end` orqali qayta urinishi mumkin. Bu ma’lumot restartdan keyin ham saqlanadi.
+Savdo qatnashchisi avvaldan guruh administratori yoki egasi bo‘lsa, uning huquq va unvoni o‘zgartirilmaydi. Savdo uchun yangi berilgan vaqtinchalik adminliklar alohida saqlanadi va yakunda faqat ular olinadi. Olib tashlashda xato bo‘lsa, yozuv saqlanadi va admin `/tugatish` orqali qayta urinishi mumkin. Bu ma’lumot restartdan keyin ham saqlanadi.
 
-Oddiy foydalanuvchi shaxsiy `/start`, yordam, o‘z shakli yoki hali ishlatilmagan taklifini `/cancel` qilish hamda odatiy savdo havolalari bilan ishlashni davom ettiradi. Bu amallar unga boshqalarning savdosini boshqarish ruxsatini bermaydi.
+Oddiy foydalanuvchi shaxsiy `/boshlash`, `/yordam`, o‘z shakli yoki hali ishlatilmagan taklifini `/bekor` qilish hamda odatiy savdo havolalari bilan ishlashni davom ettiradi. Bu amallar unga boshqalarning savdosini boshqarish ruxsatini bermaydi.
 
 ## Savdoga guruh qo‘shish
 
 1. Botni kerakli guruhga admin qilib qo‘shing va `can_promote_members` (admin qo‘shish) huquqini bering.
-2. Botga shaxsiy chatda `/start` yuboring → `⚙️ Admin sozlamalari` → `👥 Ruxsat berilgan guruhlar` → `+ Guruh qo‘shish`.
+2. Botga shaxsiy chatda `/boshlash` yuboring → `⚙️ Admin sozlamalari` → `👥 Ruxsat berilgan guruhlar` → `+ Guruh qo‘shish`.
 3. `📂 Guruhni tanlash` tugmasi orqali guruhni tanlang. Yoki guruh IDsi (`-100...`), `@username`, ochiq `https://t.me/username` havolasini yuboring. Yopiq guruhni tanlash tugmasi yoki ID orqali kiriting; taklif havolasi ishlatilmaydi.
 4. Bot o‘zining adminlik huquqlarini tekshiradi va guruhni ruxsat ro‘yxatiga saqlaydi. Shundan keyin guruhda ishlaydi.
 
