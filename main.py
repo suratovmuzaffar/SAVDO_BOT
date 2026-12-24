@@ -1340,6 +1340,7 @@ async def private_trade_message(message: types.Message):
             logging.exception("Shaxsiy chatdan savdo ochishda xato")
             return await message.answer("Taklifni yaratishda xato yuz berdi. «Taklif havolam» tugmasini tekshiring yoki qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
         trade_drafts.pop(user_id, None)
+        await message.answer("✅ Taklif tayyor. Asosiy menyuga qaytdingiz.", reply_markup=home_keyboard(user_id))
         await show_invite_link(message, token, user_id)
         return
     await show_trade_step(message, draft)
