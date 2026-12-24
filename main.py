@@ -77,10 +77,11 @@ except InvalidOperation:
 
 
 def parse_price(value: str) -> int:
-    value = value.strip()
-    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:[.,]\d{3})+)", value):
-        raise ValueError("Narxni 100000 yoki 100.000 formatida kiriting.")
-    amount = int(value.replace(".", "").replace(",", ""))
+    value = re.sub(r"\s+", " ", value).strip()
+    value = re.sub(r"\s*(?:so['‘’ʻʼ`]?m|som|uzs)\.?$", "", value, flags=re.IGNORECASE).strip()
+    if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?P<sep>[., ])[0-9]{3}(?:(?P=sep)[0-9]{3})*)", value):
+        raise ValueError("Summani 100000, 100.000 yoki 100 000 ko‘rinishida kiriting.")
+    amount = int(re.sub(r"[., ]", "", value))
     if amount <= 0:
         raise ValueError("Narx noldan katta bo‘lishi kerak.")
     return amount
@@ -129,7 +130,6 @@ INVITE_VIEW = "🔗 Taklif havolam"
 INVITE_CANCEL = "🗑 Taklifni bekor qilish"
 TRADE_START = "🛍 Savdo boshlash"
 TRADE_CANCEL = "❌ Bekor qilish"
-TRADE_SUBMIT = "✅ Savdoni boshlash"
 TRADE_SELLER = "🧑‍💼 Men sotuvchiman"
 TRADE_BUYER = "🛒 Men oluvchiman"
 GROUP_REQUEST_ID = 1741
@@ -1035,18 +1035,15 @@ async def show_trade_step(message: types.Message, draft: dict):
             reply_markup=wizard_keyboard([[TRADE_SELLER], [TRADE_BUYER]]),
         )
     if step == "price":
-        return await message.answer("Savdo summasini so‘mda yuboring. Masalan: 100000 yoki 100.000", reply_markup=wizard_keyboard())
-    fee = calculate_service_fee(draft["price"])
-    title = known_groups.get(str(draft["chat_id"]), {}).get("title") or str(draft["chat_id"])
-    return await message.answer(
-        f"<b>Savdo ma’lumotlarini tekshiring</b>\n\n👥 Guruh: {html.escape(title)}\n"
-        f"Sizning rolingiz: {'Sotuvchi' if draft['creator_role'] == 'seller' else 'Oluvchi'}\n"
-        "Sherik: havola orqali qo‘shiladi\n"
-        f"💵 Narx: {format_amount(draft['price'])} so‘m\n💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
-        f"💳 Jami: {format_amount(draft['price'] + fee)} so‘m\n\n"
-        "«Savdoni boshlash» bosilgach, sherigingizga yuborish uchun taklif havolasi beriladi.",
-        reply_markup=wizard_keyboard([[TRADE_SUBMIT]]),
-    )
+        percent = format(SERVICE_FEE_PERCENT.normalize(), "f")
+        return await message.answer(
+            f"⚠️ <b>Xizmat haqi: savdo summasining {percent}%i.</b>\n"
+            "Xizmat haqi kiritgan summangiz ustiga qo‘shiladi va jami to‘lovni oluvchi to‘laydi.\n\n"
+            "💵 Savdo summasini so‘mda yuboring.\n"
+            "100000, 100.000 yoki 100 000 — barchasi 100 000 so‘m deb olinadi.\n\n"
+            "Summani yuborishingiz bilan sherik uchun taklif havolasi yaratiladi.",
+            reply_markup=wizard_keyboard(),
+        )
 
 
 async def begin_private_trade(message: types.Message):
@@ -1131,22 +1128,20 @@ async def private_trade_message(message: types.Message):
         try:
             price = parse_price(text)
             calculate_service_fee(price)
-        except (ValueError, InvalidOperation):
-            return await message.answer("Summani 100000 yoki 100.000 ko‘rinishida, haddan tashqari katta bo‘lmagan musbat son bilan kiriting.")
-        draft.update(price=price, step="review")
-    elif step == "review":
-        if text != TRADE_SUBMIT:
-            return await show_trade_step(message, draft)
-        trade_drafts.pop(user_id, None)
+        except ValueError as exc:
+            return await message.answer(html.escape(str(exc)))
+        except InvalidOperation:
+            return await message.answer("Summa juda katta. Kichikroq summani kiriting.")
+        draft["price"] = price
         try:
             async with group_locks.setdefault(draft["chat_id"], asyncio.Lock()):
                 token = await create_invite(message, draft)
         except ValueError as exc:
-            trade_drafts[user_id] = draft
-            return await message.answer(html.escape(str(exc)), reply_markup=wizard_keyboard([[TRADE_SUBMIT]]))
+            return await message.answer(html.escape(str(exc)), reply_markup=wizard_keyboard())
         except Exception:
             logging.exception("Shaxsiy chatdan savdo ochishda xato")
             return await message.answer("Taklifni yaratishda xato yuz berdi. «Taklif havolam» tugmasini tekshiring yoki qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
+        trade_drafts.pop(user_id, None)
         await show_invite_link(message, token, user_id)
         return
     await show_trade_step(message, draft)

@@ -297,7 +297,6 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             return
         await self.send(role or self.app.TRADE_SELLER, chat_id=user_id, user_id=user_id)
         await self.send("100000", chat_id=user_id, user_id=user_id)
-        await self.send(self.app.TRADE_SUBMIT, chat_id=user_id, user_id=user_id)
         existing = self.app.active_invite(user_id)
         return existing[0] if existing else None
 
@@ -457,7 +456,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
         self.assertIn(self.app.group_button_text(other), labels)
         await self.send(self.app.group_button_text(other), chat_id=11, user_id=11)
-        for text in (self.app.TRADE_BUYER, "100.000", self.app.TRADE_SUBMIT):
+        for text in (self.app.TRADE_BUYER, "100.000"):
             await self.send(text, chat_id=11, user_id=11)
         token = self.app.active_invite(11)[0]
         await self.send(f"/start join_{token}", chat_id=22, user_id=22)
@@ -500,19 +499,22 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
 
-    async def test_review_is_required_before_posting_and_duplicate_submit_is_ignored(self):
+    async def test_first_price_creates_invite_without_review_and_duplicate_price_is_ignored(self):
         self.setup_trade_group()
-        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "100000"):
+        for text in (self.app.TRADE_START, self.app.TRADE_SELLER):
             await self.send(text, chat_id=11, user_id=11)
-        self.assertEqual(self.app.trade_drafts[11]["step"], "review")
-        self.assertEqual(self.app.savdo_ma_lumotlari, {})
         await asyncio.gather(
-            self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11),
-            self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11),
+            self.send("100000", chat_id=11, user_id=11),
+            self.send("100000", chat_id=11, user_id=11),
         )
         self.assertEqual(len(self.app.trade_invites), 1)
         self.assertEqual(len(self.app.savdo_ma_lumotlari), 0)
         self.assertEqual(len([m for m in self.replies() if m.chat_id < 0]), 0)
+        self.assertNotIn(11, self.app.trade_drafts)
+        self.assertTrue(all("Savdo ma’lumotlarini tekshiring" not in m.text for m in self.replies()))
+        for method in self.replies():
+            keyboard = getattr(method.reply_markup, "keyboard", [])
+            self.assertFalse(any(button.text == "✅ Savdoni boshlash" for row in keyboard for button in row))
 
     async def test_private_admin_wizard_bypasses_consent_and_keeps_both_home_buttons(self):
         self.setup_trade_group()
@@ -531,13 +533,14 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertIn("shaxsiy chat", self.replies()[-1].text)
 
-    async def test_removed_group_is_rechecked_before_wizard_submit(self):
+    async def test_removed_group_is_rechecked_before_invite_creation(self):
         self.setup_trade_group()
-        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "100000"):
+        for text in (self.app.TRADE_START, self.app.TRADE_SELLER):
             await self.send(text, chat_id=11, user_id=11)
         self.app.allowed_groups.clear()
-        await self.send(self.app.TRADE_SUBMIT, chat_id=11, user_id=11)
+        await self.send("100000", chat_id=11, user_id=11)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertEqual(self.app.trade_invites, {})
         self.assertNotIn(11, self.app.trade_drafts)
         self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
 
@@ -733,6 +736,49 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.consent(22)
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
         self.assertEqual(len(self.promotions()), 2)
+
+    async def test_amount_formats_create_invite_on_first_message(self):
+        self.setup_trade_group()
+        formats = ("100000", "100.000", "100,000", "100 000", "100\u00a0000", "100\u202f000", "100 000 so‘m", "100000 so'm", "100000 UZS")
+        for value in formats:
+            with self.subTest(value=value):
+                await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+                await self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11)
+                await self.send(value, chat_id=11, user_id=11)
+                token, invite = self.app.active_invite(11)
+                self.assertEqual(invite["price"], 100000)
+                self.assertTrue(any("100 000 so‘m" in m.text and token in m.text for m in self.replies()))
+                self.assertNotIn(11, self.app.trade_drafts)
+                await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
+
+    async def test_one_som_is_accepted_on_first_message(self):
+        self.setup_trade_group()
+        for value in (self.app.TRADE_START, self.app.TRADE_BUYER, "1"):
+            await self.send(value, chat_id=11, user_id=11)
+        self.assertEqual(self.app.active_invite(11)[1]["price"], 1)
+
+    async def test_fee_percentage_warning_is_shown_before_price_entry(self):
+        from decimal import Decimal
+        self.setup_trade_group()
+        self.app.SERVICE_FEE_PERCENT = Decimal("12.5")
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_BUYER, chat_id=11, user_id=11)
+        warning = self.replies()[-1].text
+        self.assertIn("12.5%", warning)
+        self.assertIn("ustiga qo‘shiladi", warning)
+        self.assertEqual(self.app.trade_invites, {})
+
+    async def test_invalid_or_too_large_amount_can_be_corrected_once(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11)
+        for value in ("0", "-1", "100.00", "10,5", "1 00 000", "9" * 40):
+            with self.subTest(value=value):
+                await self.send(value, chat_id=11, user_id=11)
+                self.assertEqual(self.app.trade_drafts[11]["step"], "price")
+                self.assertEqual(self.app.trade_invites, {})
+        await self.send("100 000", chat_id=11, user_id=11)
+        self.assertEqual(self.app.active_invite(11)[1]["price"], 100000)
 
 
 if __name__ == "__main__":

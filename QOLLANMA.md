@@ -3,7 +3,7 @@
 - `/start USER USER NARX` - 1-qatnashchi sotuvchi, 2-qatnashchi oluvchi.
 - `/start USER s USER o NARX` - rollarni aniq ko‘rsatish. `s` — sotuvchi, `o` — oluvchi.
 - `/start USER o USER s NARX` - rollarni teskari tartibda ko‘rsatish.
-- Narxni `100000` yoki `100.000` ko‘rinishida kiriting.
+- Narxni `100000`, `100.000`, `100,000` yoki shaxsiy chatda `100 000 so‘m` ko‘rinishida kiriting. Barchasi `100 000 so‘m` sifatida ko‘rsatiladi. Narx musbat butun so‘m bo‘lishi kerak; `1` so‘m ham qabul qilinadi.
 - Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/start` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/start USER USER NARX` orqali savdo ochish faqat adminlar uchun.
 - `.env`dagi admin, guruh egasi yoki `can_promote_members` huquqiga ega guruh admini savdo ochsa, rozilik tugmasi chiqmaydi: bot qatnashchilarga vaqtinchalik adminlik berib, savdoni darhol to‘lov bosqichiga o‘tkazadi. Bu to‘lov tasdiqlandi degani emas; `/confirm` alohida bajariladi.
 - `/status` - savdo holati va boshlangan sana/vaqt.
@@ -18,8 +18,8 @@
 1. `🛍 Savdo boshlash` tugmasini bosing.
 2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
 3. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi. Sherikning username yoki IDsi so‘ralmaydi.
-4. Summani kiriting. Bot narx, xizmat haqi va jami summani ko‘rsatadi.
-5. Ma’lumotlarni tekshirib `✅ Savdoni boshlash` tugmasini bosing. Bot savdo raqami va `https://t.me/BOT_USERNAME?start=join_...` ko‘rinishidagi maxsus taklif havolasini beradi.
+4. Summa so‘raladigan xabarda `.env`dagi `SERVICE_FEE_PERCENT` bo‘yicha xizmat haqi foizi va u narx ustiga qo‘shilishi oldindan ko‘rsatiladi. Jami to‘lovni oluvchi to‘laydi.
+5. Summani bir marta yuboring. Alohida tekshirish bloki yoki tasdiqlash tugmasi chiqmaydi: bot darhol savdo raqami, narx, xizmat haqi, jami summa va `https://t.me/BOT_USERNAME?start=join_...` ko‘rinishidagi taklif havolasini beradi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
 6. Havolani nusxa olib yoki `📤 Sherikka yuborish` tugmasi orqali sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi va tanlangan guruhda savdo ochiladi.
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
