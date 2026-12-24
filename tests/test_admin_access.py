@@ -27,6 +27,7 @@ class TelegramSession(BaseSession):
         self.promotion_rights = True
         self.member_roles = {}
         self.no_promotion_users = set()
+        self.titles = {}
         self.group = Chat(id=-1001234567890, type="supergroup", title="Sinov guruhi", username="savdo_test_group")
 
     async def close(self):
@@ -48,10 +49,22 @@ class TelegramSession(BaseSession):
             return SimpleNamespace(
                 status=role,
                 can_promote_members=self.promotion_rights and method.user_id not in self.no_promotion_users,
+                can_be_edited=True,
+                custom_title=self.titles.get(method.user_id),
                 user=User(id=method.user_id, is_bot=False, first_name=f"User {method.user_id}"),
             )
         if name == "CreateChatInviteLink":
             return SimpleNamespace(invite_link="https://t.me/+test_created_invite")
+        if name == "PromoteChatMember":
+            self.member_roles[method.user_id] = "administrator" if method.can_manage_chat else "member"
+            if method.can_promote_members:
+                self.no_promotion_users.discard(method.user_id)
+            else:
+                self.no_promotion_users.add(method.user_id)
+            return True
+        if name == "SetChatAdministratorCustomTitle":
+            self.titles[method.user_id] = method.custom_title
+            return True
         if name == "SendMessage":
             return Message(
                 message_id=len(self.calls), date=datetime.now(timezone.utc),
@@ -112,7 +125,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(keyboard, ReplyKeyboardMarkup)
         self.assertTrue(keyboard.is_persistent)
         self.assertEqual([row[0].text for row in keyboard.keyboard], [
-            self.app.TRADE_START, self.app.ADMIN_TRADE_START, self.app.ADMIN_GET_ACCESS, self.app.ADMIN_SETTINGS,
+            self.app.TRADE_START, self.app.ADMIN_TRADE_START, self.app.ADMIN_SETTINGS,
         ])
 
     async def test_non_admin_cannot_open_menu_or_add_group(self):
@@ -371,18 +384,19 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.app.timeout_cancel(*key, wait_seconds=0)
         self.assertEqual(deal["status"], self.app.STATUS_PAYING)
 
-    async def test_group_admin_with_promotion_rights_bypasses_consent(self):
+    async def test_group_admin_with_promotion_rights_cannot_use_admin_commands(self):
         self.setup_trade_group()
         self.session.member_roles[44] = "administrator"
-        key = await self.open_trade(user_id=44)
-        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
-        self.assertFalse(self.app.savdo_ma_lumotlari[key]["requires_consent"])
+        await self.open_trade(user_id=44)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertIn("ADMINS", self.replies()[-1].text)
 
-    async def test_group_owner_bypasses_consent(self):
+    async def test_group_owner_cannot_use_admin_commands_without_env_access(self):
         self.setup_trade_group()
         self.session.member_roles[44] = "creator"
-        key = await self.open_trade(user_id=44)
-        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+        await self.open_trade(user_id=44)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertIn("ADMINS", self.replies()[-1].text)
 
     async def test_invite_creator_without_admin_rights_still_starts_after_partner_join(self):
         self.setup_trade_group()
@@ -423,7 +437,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         key = await self.open_trade()
         for command in ("/confirm 1", "/end 1", "/cancel 1"):
             await self.send(command, chat_id=self.session.group.id, user_id=11)
-            self.assertIn("Faqat ADMIN", self.replies()[-1].text)
+            self.assertIn("ADMINS", self.replies()[-1].text)
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
     async def test_missing_bot_rights_prevent_both_trade_flows(self):
@@ -552,7 +566,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         await self.send("/start 11 22 100000", chat_id=self.session.group.id, user_id=11)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
-        self.assertIn("shaxsiy chat", self.replies()[-1].text)
+        self.assertIn("ADMINS", self.replies()[-1].text)
 
     async def test_removed_group_is_rechecked_before_invite_creation(self):
         self.setup_trade_group()
@@ -660,7 +674,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deal["created_by"], 11)
         self.assertFalse(deal["requires_consent"])
         self.assertEqual(deal["status"], self.app.STATUS_PAYING)
-        self.assertEqual(len(self.promotions()), 2)
+        self.assertNotIn(1, [m.user_id for m in self.promotions()])
 
     async def test_cancelled_invite_cannot_be_used_and_other_user_cannot_cancel_it(self):
         self.setup_trade_group()
@@ -889,10 +903,10 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send("/start", chat_id=11, user_id=11)
         labels = [row[0].text for row in self.replies()[-1].reply_markup.keyboard]
         self.assertNotIn(self.app.ADMIN_TRADE_START, labels)
-        self.assertNotIn(self.app.ADMIN_GET_ACCESS, labels)
+        self.assertNotIn("👑 Guruhda admin olish", labels)
         await self.send(self.app.ADMIN_TRADE_START, chat_id=11, user_id=11)
         self.assertNotIn(11, self.app.trade_drafts)
-        await self.send(self.app.ADMIN_GET_ACCESS, chat_id=11, user_id=11)
+        await self.send("👑 Guruhda admin olish", chat_id=11, user_id=11)
         self.assertEqual(self.promotions(), [])
         self.assertEqual(self.app.trade_invites, {})
 
@@ -983,30 +997,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.trade_drafts[1]["step"], "group")
         self.assertEqual(self.app.trade_drafts[1]["mode"], "admin")
 
-    async def test_gain_group_admin_only_promotes_the_env_admin(self):
-        self.setup_trade_group()
-        self.session.member_roles[1] = "member"
-        await self.send(self.app.ADMIN_GET_ACCESS)
-        calls = self.promotions()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].user_id, 1)
-        self.assertTrue(calls[0].can_promote_members)
 
-    async def test_gain_group_admin_does_not_modify_existing_admin(self):
-        self.setup_trade_group()
-        await self.send(self.app.ADMIN_GET_ACCESS)
-        self.assertEqual(self.promotions(), [])
-        self.assertIn("allaqachon", self.replies()[-1].text)
 
-    async def test_gain_group_admin_requires_membership_and_bot_rights(self):
-        self.setup_trade_group()
-        self.session.member_roles[1] = "left"
-        await self.send(self.app.ADMIN_GET_ACCESS)
-        self.assertEqual(self.promotions(), [])
-        self.session.member_roles[1] = "member"
-        self.session.promotion_rights = False
-        await self.send(self.app.ADMIN_GET_ACCESS)
-        self.assertEqual(self.promotions(), [])
 
     async def test_failed_partial_admin_join_save_does_not_reserve_role(self):
         self.setup_trade_group()
@@ -1036,22 +1028,153 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         invite["expires_at"] = 0
         await self.send("/start join_" + invite["role_tokens"]["buyer"], chat_id=22, user_id=22)
         self.assertEqual(invite["participants"], {})
+
         invite["expires_at"] = expires
         self.app.ADMINS.remove(1)
         await self.send("/start join_" + invite["role_tokens"]["buyer"], chat_id=22, user_id=22)
         self.assertEqual(invite["participants"], {})
 
-    async def test_gain_group_admin_requires_explicit_group_selection_when_multiple(self):
+    async def test_every_management_command_denies_non_env_group_admins_and_owner(self):
         self.setup_trade_group()
-        other = -1003333333333
-        self.app.allowed_groups.add(other)
+        for role in ("member", "administrator", "creator"):
+            self.session.member_roles[44] = role
+            for command in ("/start 11 22 100000", "/confirm 1", "/end 1", "/cancel 1", "/status", "/id", "/help"):
+                with self.subTest(role=role, command=command):
+                    await self.send(command, chat_id=self.session.group.id, user_id=44)
+                    self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertFalse(any(m.__class__.__name__ == "GetChatMember" for m in self.session.calls))
+
+    async def test_env_admin_can_manage_while_being_only_a_group_member(self):
+        self.setup_trade_group()
         self.session.member_roles[1] = "member"
-        await self.send(self.app.ADMIN_GET_ACCESS)
-        self.assertIn(1, self.app.admin_access_waiting)
+        key = await self.open_trade(user_id=1)
+        await self.send("/status", chat_id=self.session.group.id)
+        self.assertIn("Savdo #1", self.replies()[-1].text)
+        await self.send("/confirm 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_TRADING)
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Bekor qilindi")
+        await self.send("/start 11 22 100000", chat_id=self.session.group.id)
+        await self.send("/end 2", chat_id=self.session.group.id)
+        self.assertIn(self.app.savdo_ma_lumotlari[(self.session.group.id, 2)]["status"], self.app.TERMINAL_TRADE_STATUSES)
+        self.assertFalse(any(m.__class__.__name__ == "GetChatMember" and m.user_id == 1 for m in self.session.calls))
+
+    async def test_bot_rights_error_is_not_reported_as_env_admin_permission_error(self):
+        self.setup_trade_group()
+        self.session.member_roles[1] = "member"
+        self.session.promotion_rights = False
+        await self.send("/status", chat_id=self.session.group.id)
+        self.assertIn("savdo yo‘q", self.replies()[-1].text)
+        await self.send("/start 11 22 100000", chat_id=self.session.group.id)
+        self.assertIn("Bot admin", self.replies()[-1].text)
+        self.assertNotIn("ADMINS", self.replies()[-1].text)
+
+    async def test_removed_gain_admin_button_has_no_executable_action(self):
+        self.setup_trade_group()
+        await self.send("/start")
+        labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
+        self.assertNotIn("👑 Guruhda admin olish", labels)
+        self.assertFalse(hasattr(self.app, "grant_global_admin_access"))
+        await self.send("👑 Guruhda admin olish")
         self.assertEqual(self.promotions(), [])
-        await self.send(self.app.group_button_text(other))
-        self.assertEqual(self.promotions()[0].chat_id, other)
-        self.assertNotIn(1, self.app.admin_access_waiting)
+
+    async def test_preexisting_admin_permissions_and_title_are_preserved_on_cancel(self):
+        self.setup_trade_group()
+        self.session.member_roles[22] = "administrator"
+        self.session.titles[22] = "Doimiy admin"
+        key = await self.open_trade()
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [11])
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[22], "administrator")
+        self.assertEqual(self.session.titles[22], "Doimiy admin")
+        self.assertFalse(any(m.__class__.__name__ == "PromoteChatMember" and m.user_id == 22 for m in self.session.calls))
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [])
+
+    async def test_group_owner_as_participant_is_preserved_on_end(self):
+        self.setup_trade_group()
+        self.session.member_roles[22] = "creator"
+        key = await self.open_trade()
+        await self.send("/end 1", chat_id=self.session.group.id)
+        self.assertIn(self.app.savdo_ma_lumotlari[key]["status"], self.app.TERMINAL_TRADE_STATUSES)
+        self.assertEqual(self.session.member_roles[22], "creator")
+
+    async def test_title_failure_rolls_back_only_temporary_admins(self):
+        self.setup_trade_group()
+        original = self.session.make_request
+        async def fail_title(bot, method, timeout=None):
+            if method.__class__.__name__ == "SetChatAdministratorCustomTitle":
+                raise OSError("simulated title failure")
+            return await original(bot, method, timeout)
+        self.session.make_request = fail_title
+        key = await self.open_trade(user_id=1)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Adminlikda xatolik")
+        self.assertEqual(self.session.member_roles[22], "member")
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [])
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Bekor qilindi")
+
+    async def test_failed_demotion_can_be_retried_without_losing_tracking(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        original = self.session.make_request
+        async def fail_demotion(bot, method, timeout=None):
+            if method.__class__.__name__ == "PromoteChatMember" and method.user_id == 22 and not method.can_manage_chat:
+                raise OSError("simulated demotion failure")
+            return await original(bot, method, timeout)
+        self.session.make_request = fail_demotion
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Adminlikni olishda xatolik")
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [22])
+        self.session.make_request = original
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], "Bekor qilindi")
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [])
+
+    async def test_temporary_admin_tracking_survives_restart(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        self.app.savdo_ma_lumotlari.clear()
+        self.app.load_state()
+        self.assertCountEqual(self.app.savdo_ma_lumotlari[key]["temporary_admins"], [11, 22])
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertEqual(self.session.member_roles[22], "member")
+
+    async def test_legacy_cleanup_demotes_only_editable_trade_titled_admins(self):
+        self.setup_trade_group()
+        key = self.legacy_pending_trade()
+        self.app.savdo_ma_lumotlari[key]["status"] = self.app.STATUS_PAYING
+        self.session.member_roles.update({11: "administrator", 22: "administrator"})
+        self.session.titles.update({11: "SOTUVCHI #1", 22: "Doimiy admin"})
+        self.session.no_promotion_users.add(11)
+        await self.send("/cancel 1", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertEqual(self.session.member_roles[22], "administrator")
+
+
+
+    async def test_anonymous_or_missing_sender_cannot_run_management_commands(self):
+        self.setup_trade_group()
+        anonymous = self.message("/status", chat_id=self.session.group.id).model_copy(update={"sender_chat": self.session.group})
+        await self.feed(message=anonymous)
+        self.assertIn("shaxsiy profilingiz", self.replies()[-1].text)
+        no_sender = self.message("/end 1", chat_id=self.session.group.id).model_copy(update={"from_user": None})
+        await self.feed(message=no_sender)
+        self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(self.promotions(), [])
+
+    async def test_non_env_group_owner_cannot_use_admin_panel_callback(self):
+        self.setup_trade_group()
+        self.session.member_roles[44] = "creator"
+        await self.feed(callback_query=CallbackQuery(
+            id="non-env-panel", from_user=self.message(user_id=44).from_user,
+            chat_instance="private", message=self.message("old panel", chat_id=44, user_id=123456789),
+            data=f"admin:toggle:{self.session.group.id}",
+        ))
+        self.assertEqual(self.app.blocked_groups, set())
+        self.assertFalse(any(m.__class__.__name__ == "GetChatMember" for m in self.session.calls))
 
 
 if __name__ == "__main__":

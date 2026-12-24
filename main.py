@@ -120,7 +120,6 @@ allowed_groups = set()
 blocked_groups = set()
 admin_waiting_group = set()
 admin_selected_group = {}
-admin_access_waiting = set()
 group_locks = {}
 private_locks = {}
 trade_drafts = {}
@@ -131,7 +130,6 @@ INVITE_VIEW = "🔗 Taklif havolam"
 INVITE_CANCEL = "🗑 Taklifni bekor qilish"
 TRADE_START = "🛍 Savdo boshlash"
 ADMIN_TRADE_START = "🛍 Savdo boshlash (Admin)"
-ADMIN_GET_ACCESS = "👑 Guruhda admin olish"
 TRADE_CANCEL = "❌ Bekor qilish"
 TRADE_SELLER = "🧑‍💼 Men sotuvchiman"
 TRADE_BUYER = "🛒 Men oluvchiman"
@@ -204,6 +202,8 @@ def load_state():
                 "created_by": item.get("created_by"),
                 "requires_consent": item.get("requires_consent", True),
                 "invite_token": item.get("invite_token"),
+                "admin_tracking": bool(item.get("admin_tracking", False)),
+                "temporary_admins": list(map(int, item.get("temporary_admins", []))),
             }
             savdo_ma_lumotlari[deal_key] = deal
             if deal["status"] == STATUS_PENDING:
@@ -243,6 +243,8 @@ def save_state():
                 "created_by": deal.get("created_by"),
                 "requires_consent": deal.get("requires_consent", True),
                 "invite_token": deal.get("invite_token"),
+                "admin_tracking": deal.get("admin_tracking", False),
+                "temporary_admins": deal.get("temporary_admins", []),
                 "consented": list(pending_deals.get((chat_id, trade_number), set())),
                 "ended": list(ended_deals.get((chat_id, trade_number), set())),
             })
@@ -405,29 +407,30 @@ async def is_group_member(chat_id: int, user_id: int) -> bool:
 load_state()
 # ^ --- BOT SOZLAMMALARI --- ^
 async def is_trade_admin(chat_id: int, user_id: int) -> bool:
-    """Savdoni roziliksiz boshlay oladigan adminni aniqlaydi."""
-    if user_id in ADMINS:
-        return True
-    member = await bot.get_chat_member(chat_id, user_id)
-    return member.status == "creator" or (
-        member.status == "administrator" and getattr(member, "can_promote_members", False)
-    )
+    """Telegram guruhidagi maqomdan mustaqil, faqat .env ruxsatini tekshiradi."""
+    return user_id in ADMINS
 
 
 async def bot_can_manage_trades(chat_id: int) -> bool:
-    member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-    return member.status == "administrator" and getattr(member, "can_promote_members", False)
-
-
-async def is_admin_or_owner(chat_id: int, user_id: int) -> bool:
-    """Boshqaruv buyruqlari uchun admin va bot huquqlarini tekshiradi."""
     try:
-        return await is_trade_admin(chat_id, user_id) and await bot_can_manage_trades(chat_id)
-    except Exception as e:
-        logging.warning("Admin huquqi tekshirilmadi (chat=%s user=%s): %s", chat_id, user_id, e)
+        member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
+        return member.status == "administrator" and getattr(member, "can_promote_members", False)
+    except Exception as exc:
+        logging.warning("Botning guruhdagi huquqlari tekshirilmadi (chat=%s): %s", chat_id, exc)
         return False
+
+
+async def require_bot_admin(message: types.Message) -> bool:
+    if message.sender_chat:
+        await message.answer("Buyruqni shaxsiy profilingiz nomidan yuboring. Anonim guruh nomidan bot adminini aniqlab bo‘lmaydi.")
+        return False
+    if message.from_user and message.from_user.id in ADMINS:
+        return True
+    await message.answer("⚠️ Bu buyruq faqat .env dagi ADMINS foydalanuvchilari uchun.")
+    return False
 async def promote_trade_user(chat_id: int, user_id: int, custom_title: str):
     """Savdo qatnashchisiga faqat adminlik maqomini beradi, qo‘shimcha huquqlarsiz."""
+    promoted = False
     try:
         await bot.promote_chat_member(
             chat_id=chat_id,
@@ -443,6 +446,7 @@ async def promote_trade_user(chat_id: int, user_id: int, custom_title: str):
             can_pin_messages=False,
             can_manage_topics=False,
         )
+        promoted = True
         await bot.set_chat_administrator_custom_title(
             chat_id=chat_id,
             user_id=user_id,
@@ -451,13 +455,20 @@ async def promote_trade_user(chat_id: int, user_id: int, custom_title: str):
         return True, None
     except Exception as e:
         # Unvon berilmasa, savdo uchun vaqtincha berilgan adminlikni qoldirmaymiz.
-        await demote_trade_user(chat_id, user_id)
+        if promoted:
+            await demote_trade_user(chat_id, user_id)
         logging.error(f"ADMIN QILISH XATOLIGI: {e}")
         return False, str(e)
 
 async def demote_trade_user(chat_id: int, user_id: int):
     """Bot bergan adminlik huquqlarini olib tashlaydi."""
     try:
+        member = await bot.get_chat_member(chat_id, user_id)
+        if member.status not in ("administrator", "creator"):
+            return True
+        if member.status == "creator" or not getattr(member, "can_be_edited", False):
+            logging.warning("Bot bu qatnashchining adminligini o‘zgartira olmaydi (chat=%s user=%s)", chat_id, user_id)
+            return False
         await bot.promote_chat_member(
             chat_id=chat_id,
             user_id=user_id,
@@ -492,36 +503,75 @@ async def grant_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tra
     """Savdo roziligi tasdiqlangach sotuvchi va oluvchiga adminlik beradi."""
     if oluvchi_id == sotuvchi_id:
         return False
-    buyer_ok, buyer_error = await promote_trade_user(
-        chat_id, oluvchi_id, f"OLUVCHI #{trade_number}"
-    )
-    seller_ok, seller_error = await promote_trade_user(
-        chat_id, sotuvchi_id, f"SOTUVCHI #{trade_number}"
-    )
-    if not buyer_ok:
-        logging.error("Oluvchiga adminlik berilmadi: %s", buyer_error)
-    if not seller_ok:
-        logging.error("Sotuvchiga adminlik berilmadi: %s", seller_error)
-    if not (buyer_ok and seller_ok):
-        if buyer_ok:
-            await demote_trade_user(chat_id, oluvchi_id)
-        if seller_ok:
-            await demote_trade_user(chat_id, sotuvchi_id)
-    return buyer_ok and seller_ok
+    deal = savdo_ma_lumotlari.get((chat_id, trade_number))
+    if deal is None:
+        return False
+    planned = []
+    for user_id, title in ((oluvchi_id, f"OLUVCHI #{trade_number}"), (sotuvchi_id, f"SOTUVCHI #{trade_number}")):
+        member = await bot.get_chat_member(chat_id, user_id)
+        if member.status in ("creator", "administrator"):
+            # Doimiy administratorning huquqlari va unvoniga tegmaymiz.
+            continue
+        if member.status in ("left", "kicked") or (member.status == "restricted" and not getattr(member, "is_member", False)):
+            return False
+        planned.append((user_id, title))
+    managed = set(deal.get("temporary_admins", []))
+    managed.update(user_id for user_id, _ in planned)
+    deal.update(admin_tracking=True, temporary_admins=sorted(managed))
+    if not save_state():
+        return False
+    for user_id, title in planned:
+        ok, error = await promote_trade_user(chat_id, user_id, title)
+        if not ok:
+            logging.error("Qatnashchiga vaqtinchalik adminlik berilmadi (user=%s): %s", user_id, error)
+            for managed_id in list(managed):
+                if await demote_trade_user(chat_id, managed_id):
+                    managed.discard(managed_id)
+            deal["temporary_admins"] = sorted(managed)
+            save_state()
+            return False
+    return True
 # --- YANGI FUNKSIYA: FOYDALANUVCHILARNI MUTE QILISH ---
 async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, trade_number: int, message: types.Message):
     """OLUVCHI VA SOTUVCHIDAN ADMINLIK OLINDI VA ADMINLARGA XABAR YUBORILDI"""
     oluvchi_info = await get_user_info(oluvchi_id)
     sotuvchi_info = await get_user_info(sotuvchi_id)
-    oluvchi_success = await demote_trade_user(chat_id, oluvchi_id)
-    sotuvchi_success = await demote_trade_user(chat_id, sotuvchi_id)
-    text = f"⬇️ <b>SAVDO #{trade_number} YAKUNLANDI</b>\n\n"
+    deal = savdo_ma_lumotlari[(chat_id, trade_number)]
+    managed = set(deal.get("temporary_admins", []))
+    if not deal.get("admin_tracking"):
+        # Eski yozuvlarda faqat bot o‘zgartira oladigan savdo unvonli adminlar olinadi.
+        for user_id, title in ((oluvchi_id, f"OLUVCHI #{trade_number}"), (sotuvchi_id, f"SOTUVCHI #{trade_number}")):
+            try:
+                member = await bot.get_chat_member(chat_id, user_id)
+                if (member.status == "administrator" and getattr(member, "can_be_edited", False)
+                        and getattr(member, "custom_title", None) == title
+                        and not getattr(member, "can_promote_members", False)):
+                    managed.add(user_id)
+            except Exception as exc:
+                logging.warning("Eski savdo adminligi tekshirilmadi: %s", exc)
+                return False
+    owned = set(managed)
+    oluvchi_success = oluvchi_id not in managed or await demote_trade_user(chat_id, oluvchi_id)
+    sotuvchi_success = sotuvchi_id not in managed or await demote_trade_user(chat_id, sotuvchi_id)
     if oluvchi_success:
-        text += f"✅ <b>OLUVCHI</b> {oluvchi_info} DAN ADMINLIK OLINDI — SAVDO #{trade_number}\n"
+        managed.discard(oluvchi_id)
+    if sotuvchi_success:
+        managed.discard(sotuvchi_id)
+    deal.update(admin_tracking=True, temporary_admins=sorted(managed))
+    save_state()
+    text = f"⬇️ <b>SAVDO #{trade_number}: ADMINLIK HOLATI</b>\n\n"
+    if oluvchi_success:
+        text += (
+            f"✅ <b>OLUVCHI</b> {oluvchi_info}: vaqtinchalik adminlik olindi.\n" if oluvchi_id in owned else
+            f"⚪️ <b>OLUVCHI</b> {oluvchi_info}: mavjud huquqlari o‘zgartirilmadi.\n"
+        )
     else:
         text += f"⚠️ OLUVCHIDAN ADMINLIK OLISHDA XATOLIK!\n"
     if sotuvchi_success:
-        text += f"✅ <b>SOTUVCHI</b> {sotuvchi_info} DAN ADMINLIK OLINDI — SAVDO #{trade_number}\n"
+        text += (
+            f"✅ <b>SOTUVCHI</b> {sotuvchi_info}: vaqtinchalik adminlik olindi.\n" if sotuvchi_id in owned else
+            f"⚪️ <b>SOTUVCHI</b> {sotuvchi_info}: mavjud huquqlari o‘zgartirilmadi.\n"
+        )
     else:
         text += f"⚠️ SOTUVCHIDAN ADMINLIK OLISHDA XATOLIK!\n"
     for admin_id in ADMINS:
@@ -738,7 +788,7 @@ def admin_keyboard(rows: list[list[str | KeyboardButton]]) -> ReplyKeyboardMarku
 
 
 def admin_home_keyboard() -> ReplyKeyboardMarkup:
-    return admin_keyboard([[TRADE_START], [ADMIN_TRADE_START], [ADMIN_GET_ACCESS], [ADMIN_SETTINGS]])
+    return admin_keyboard([[TRADE_START], [ADMIN_TRADE_START], [ADMIN_SETTINGS]])
 
 
 def home_keyboard(user_id: int) -> ReplyKeyboardMarkup:
@@ -747,7 +797,6 @@ def home_keyboard(user_id: int) -> ReplyKeyboardMarkup:
         rows.extend([[INVITE_VIEW], [INVITE_CANCEL]])
     if user_id in ADMINS:
         rows.append([ADMIN_TRADE_START])
-        rows.append([ADMIN_GET_ACCESS])
         rows.append([ADMIN_SETTINGS])
     return admin_keyboard(rows)
 
@@ -804,6 +853,7 @@ async def create_trade(
         "service_fee": service_fee, "total": price + service_fee,
         "created_by": actor_id, "requires_consent": False,
         "invite_token": invite_token,
+        "admin_tracking": True, "temporary_admins": [],
     }
     previous_invite = None
     if invite_token:
@@ -1136,7 +1186,6 @@ async def begin_private_trade(message: types.Message, admin_mode=False):
     if admin_mode and user_id not in ADMINS:
         return await message.answer("Bu bo‘lim faqat .env dagi bot adminlari uchun.")
     admin_waiting_group.discard(user_id)
-    admin_access_waiting.discard(user_id)
     admin_selected_group.pop(user_id, None)
     trade_drafts.pop(user_id, None)
     existing = active_invite(user_id)
@@ -1153,9 +1202,6 @@ async def begin_private_trade(message: types.Message, admin_mode=False):
 
 
 async def cancel_private_trade(message: types.Message):
-    if message.from_user.id in admin_access_waiting:
-        admin_access_waiting.discard(message.from_user.id)
-        return await message.answer("Adminlik olish bekor qilindi.", reply_markup=home_keyboard(message.from_user.id))
     if message.from_user.id not in trade_drafts and active_invite(message.from_user.id):
         return await manage_trade_invite(message.model_copy(update={"text": INVITE_CANCEL}))
     trade_drafts.pop(message.from_user.id, None)
@@ -1186,7 +1232,7 @@ async def private_trade_message(message: types.Message):
         return await begin_private_trade(message, admin_mode=True)
     if text == TRADE_CANCEL:
         return await cancel_private_trade(message)
-    if text in (ADMIN_SETTINGS, ADMIN_GET_ACCESS) and user_id in ADMINS:
+    if text == ADMIN_SETTINGS and user_id in ADMINS:
         trade_drafts.pop(user_id, None)
         return await admin_menu_message(message)
     draft = trade_drafts[user_id]
@@ -1246,7 +1292,6 @@ async def private_trade_message(message: types.Message):
 
 
 async def send_admin_groups(message: types.Message):
-    admin_access_waiting.discard(message.from_user.id)
     trade_drafts.pop(message.from_user.id, None)
     admin_waiting_group.discard(message.from_user.id)
     admin_selected_group.pop(message.from_user.id, None)
@@ -1260,7 +1305,6 @@ async def send_admin_groups(message: types.Message):
 
 
 async def request_admin_group(message: types.Message):
-    admin_access_waiting.discard(message.from_user.id)
     trade_drafts.pop(message.from_user.id, None)
     admin_waiting_group.add(message.from_user.id)
     admin_selected_group.pop(message.from_user.id, None)
@@ -1383,57 +1427,6 @@ async def remove_allowed_group(message: types.Message, chat_id: int, leave: bool
     await send_admin_groups(message)
 
 
-async def grant_global_admin_access(message: types.Message, chat_id: int):
-    user_id = message.from_user.id
-    if user_id not in ADMINS or chat_id not in allowed_groups:
-        return await message.answer("Bu guruh uchun ruxsat yo‘q.")
-    async with group_locks.setdefault(chat_id, asyncio.Lock()):
-        if chat_id not in allowed_groups:
-            return await message.answer("Guruh ruxsat ro‘yxatidan olib tashlangan.")
-        try:
-            member = await bot.get_chat_member(chat_id, user_id)
-            if member.status in ("creator", "administrator"):
-                return await message.answer("Siz bu guruhda allaqachon administratorsiz.", reply_markup=home_keyboard(user_id))
-            if member.status in ("left", "kicked") or (member.status == "restricted" and not getattr(member, "is_member", False)):
-                return await message.answer("Avval shu guruhga qo‘shiling, so‘ng qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
-            bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-            if bot_member.status != "administrator" or not getattr(bot_member, "can_promote_members", False):
-                return await message.answer("Botda admin qo‘shish huquqi yo‘q.", reply_markup=home_keyboard(user_id))
-            rights = {
-                name: bool(getattr(bot_member, name, False)) for name in (
-                    "can_delete_messages", "can_manage_video_chats", "can_restrict_members",
-                    "can_promote_members", "can_change_info", "can_invite_users",
-                    "can_pin_messages", "can_manage_topics",
-                )
-            }
-            await bot.promote_chat_member(chat_id, user_id, is_anonymous=False, can_manage_chat=True, **rights)
-        except Exception as exc:
-            logging.warning("Global adminga guruh adminligi berilmadi (chat=%s): %s", chat_id, exc)
-            return await message.answer("Adminlik berib bo‘lmadi. Botning guruhdagi huquqlarini tekshiring.", reply_markup=home_keyboard(user_id))
-    await message.answer("✅ Guruhda sizga adminlik berildi.", reply_markup=home_keyboard(user_id))
-
-
-async def begin_admin_access(message: types.Message):
-    user_id = message.from_user.id
-    if user_id not in ADMINS:
-        return
-    trade_drafts.pop(user_id, None)
-    admin_access_waiting.discard(user_id)
-    admin_waiting_group.discard(user_id)
-    admin_selected_group.pop(user_id, None)
-    groups = sorted(allowed_groups)
-    if not groups:
-        return await message.answer("Ruxsat berilgan guruhlar yo‘q.", reply_markup=home_keyboard(user_id))
-    if len(groups) == 1:
-        admin_access_waiting.discard(user_id)
-        return await grant_global_admin_access(message, groups[0])
-    admin_access_waiting.add(user_id)
-    await message.answer(
-        "Adminlik olish uchun guruhni tanlang:",
-        reply_markup=admin_keyboard([[group_button_text(cid)] for cid in groups] + [[ADMIN_BACK]]),
-    )
-
-
 @dp.message(
     F.chat.type == "private", F.from_user.id.in_(ADMINS),
     F.chat_shared | (F.text & ~F.text.startswith("/")),
@@ -1441,18 +1434,7 @@ async def begin_admin_access(message: types.Message):
 async def admin_menu_message(message: types.Message):
     user_id = message.from_user.id
     text = message.text or ""
-    if text == ADMIN_GET_ACCESS:
-        return await begin_admin_access(message)
-    if user_id in admin_access_waiting:
-        if text == ADMIN_BACK:
-            admin_access_waiting.discard(user_id)
-            return await message.answer("Bot boshqaruv paneli:", reply_markup=home_keyboard(user_id))
-        selected = next((cid for cid in allowed_groups if text == group_button_text(cid)), None)
-        if selected is not None:
-            admin_access_waiting.discard(user_id)
-            return await grant_global_admin_access(message, selected)
     if text == ADMIN_SETTINGS:
-        admin_access_waiting.discard(user_id)
         admin_waiting_group.discard(user_id)
         admin_selected_group.pop(user_id, None)
         return await message.answer("⚙️ Admin sozlamalari", reply_markup=admin_keyboard([[ADMIN_GROUPS], [ADMIN_BACK]]))
@@ -1499,20 +1481,18 @@ async def start_savdo(message: types.Message):
             return await join_trade_invite(message, message.from_user, token_match.group(1))
         trade_drafts.pop(user_id, None)
         admin_waiting_group.discard(user_id)
-        admin_access_waiting.discard(user_id)
         admin_selected_group.pop(user_id, None)
         return await message.answer("Savdo botiga xush kelibsiz. Pastdagi menyudan tanlang:", reply_markup=home_keyboard(user_id))
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Buyruqni savdo guruhida yuboring.")
+    if not await require_bot_admin(message):
+        return
     remember_group(message.chat)
     if message.chat.id in blocked_groups:
         return await message.answer("⚠️ Bu guruhda yangi savdo boshlash vaqtincha o‘chirilgan.")
     if not message.from_user or message.sender_chat:
         return await message.answer("Savdoni shaxsiy profilingiz nomidan boshlang.")
     try:
-        started_by_admin = await is_trade_admin(message.chat.id, message.from_user.id)
-        if not started_by_admin:
-            return await message.answer("Savdo ochish uchun botning shaxsiy chatiga kiring, /start bosing va «🛍 Savdo boshlash» tugmasini tanlang.")
         if not await bot_can_manage_trades(message.chat.id):
             return await message.answer("⚠️ Bot admin bo‘lishi va admin qo‘shish huquqiga ega bo‘lishi kerak.")
         parts = command_parts(message)
@@ -1623,8 +1603,8 @@ async def end_savdo(message: types.Message):
     """Savdo raqami orqali savdoni yakunlaydi va adminlikni oladi."""
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Bu buyruqni savdo guruhida yuboring.")
-    if not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    if not await require_bot_admin(message):
+        return
     try:
         match = resolve_trade_command_target(
             message, "end", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
@@ -1686,8 +1666,8 @@ async def confirm_payment(message: types.Message):
     """Tasdiqlangan chekga reply qilib, to‘lovdagi savdoni SAVDODA bosqichiga o‘tkazadi."""
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Bu buyruqni savdo guruhida ishlating.")
-    if not message.from_user or not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    if not await require_bot_admin(message):
+        return
     try:
         match = resolve_trade_command_target(message, "confirm", {STATUS_PAYING})
     except ValueError as e:
@@ -1723,8 +1703,8 @@ async def cancel_trade(message: types.Message):
     """Savdoni bekor qiladi va faol savdoda vaqtinchalik adminlikni olib tashlaydi."""
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Bu buyruqni savdo guruhida yuboring.")
-    if not message.from_user or not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    if not await require_bot_admin(message):
+        return
     try:
         match = resolve_trade_command_target(
             message, "cancel", {STATUS_PENDING, STATUS_PAYING, STATUS_TRADING, "Adminlikda xatolik", "Adminlikni olishda xatolik"}
@@ -1768,6 +1748,8 @@ async def cancel_trade(message: types.Message):
 @dp.message(Command("help"))
 async def help_command(message: types.Message):
     """Savdo boshlash bo‘yicha barcha foydalanuvchilar uchun yordam."""
+    if message.chat.type != "private" and not await require_bot_admin(message):
+        return
     help_text = """
 \u2728 <b>SAVDO BOTI</b>
 
@@ -1777,7 +1759,7 @@ O‘z rolingiz va summani kiriting. Bot bergan taklif havolasini sherigingizga y
 Sherigingiz havolani ochgach savdo tanlangan guruhda ochiladi. Username yoki ID kiritish shart emas.
 Taklif havolasi bir martalik, 30 daqiqa amal qiladi va uni menyudan bekor qilish mumkin.
 Sherigingiz havolani ochgach, ikkala qatnashchiga guruhda vaqtinchalik adminlik beriladi va savdo boshlanadi.
-.env dagi adminlarda qo‘shimcha «Savdo boshlash (Admin)», «Guruhda admin olish» va «Admin sozlamalari» bor.
+.env dagi adminlarda qo‘shimcha «Savdo boshlash (Admin)» va «Admin sozlamalari» bor.
 Admin savdosida faqat summa kiritiladi va sotuvchi/oluvchi uchun ikkita havola beriladi.
 
 Guruhda quyidagi buyruq bilan savdo ochish faqat adminlar uchun:
@@ -1799,13 +1781,15 @@ Quyidagi boshqaruv buyruqlari faqat adminlar uchun:
 \U0001f4ca <code>/status</code> - savdolar holati
 \U0001f194 <code>/id</code> - Telegram ID
 """
+    if not message.from_user or message.from_user.id not in ADMINS:
+        help_text = help_text.split("Guruhda quyidagi buyruq", 1)[0]
     await message.answer(help_text)
 
 @dp.message(Command("id"))
 async def id_command(message: types.Message):
     """Show own ID, or look up a known user by reply or username."""
-    if not message.from_user:
-        return await message.answer("Foydalanuvchi aniqlanmadi.")
+    if not await require_bot_admin(message):
+        return
     target = message.reply_to_message.from_user if message.reply_to_message else None
     parts = command_parts(message)
     if not target and len(parts) > 1:
@@ -1854,8 +1838,8 @@ async def admin_panel_callback(call: types.CallbackQuery):
 @dp.message(Command("status"))
 async def status_command(message: types.Message):
     """Joriy guruhdagi kutilayotgan va faol savdolarni raqamlari bilan ko‘rsatadi."""
-    if not await is_admin_or_owner(message.chat.id, message.from_user.id):
-        return await message.answer("⚠️ Faqat ADMIN rolidagi foydalanuvchilar uchun.")
+    if not await require_bot_admin(message):
+        return
     rows = []
     for (chat_id, trade_number), deal in sorted(savdo_ma_lumotlari.items(), key=lambda item: item[0][1]):
         if chat_id != message.chat.id or deal["status"] in TERMINAL_TRADE_STATUSES:
