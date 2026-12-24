@@ -791,10 +791,10 @@ async def create_trade(
         service_fee = calculate_service_fee(price)
     deal = {
         "sotuvchi_id": seller_id, "oluvchi_id": buyer_id,
-        "status": STATUS_STARTING if started_by_admin else STATUS_PENDING,
+        "status": STATUS_STARTING,
         "created_at": time.time(), "price": price,
         "service_fee": service_fee, "total": price + service_fee,
-        "created_by": actor_id, "requires_consent": not started_by_admin,
+        "created_by": actor_id, "requires_consent": False,
         "invite_token": invite_token,
     }
     previous_invite = None
@@ -804,42 +804,13 @@ async def create_trade(
             status="joined", joined_by=buyer_id if seller_id == actor_id else seller_id,
         )
     savdo_ma_lumotlari[deal_key] = deal
-    if not started_by_admin:
-        pending_deals[deal_key] = set()
     if not save_state():
         savdo_ma_lumotlari.pop(deal_key, None)
         pending_deals.pop(deal_key, None)
         if previous_invite is not None:
             trade_invites[invite_token] = previous_invite
         raise ValueError("Savdoni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
-    if started_by_admin:
-        await activate_trade(message, deal_key)
-        return deal_key
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🤝 Roziman", callback_data=f"savdo_start:{trade_number}")
-    ]])
-    try:
-        trade_message = await bot.send_message(
-            chat_id,
-            f"✨ <b>SAVDO #{trade_number} 🔵 TASDIQLASHDA</b>\n\n"
-            f"🧑‍💼 Sotuvchi: {await get_user_info(seller_id)}\n"
-            f"🛒 Oluvchi: {await get_user_info(buyer_id)}\n"
-            f"💵 Narx: {format_amount(price)} so‘m\n"
-            f"💼 Xizmat haqi: {format_amount(service_fee)} so‘m\n"
-            f"💳 Jami to‘lov: {format_amount(deal['total'])} so‘m\n\n"
-            "🤝 Savdoni boshlash uchun ikkala tomon ham «Roziman» tugmasini bosing.",
-            reply_markup=keyboard,
-        )
-    except Exception:
-        savdo_ma_lumotlari.pop(deal_key, None)
-        pending_deals.pop(deal_key, None)
-        if previous_invite is not None:
-            trade_invites[invite_token] = previous_invite
-        save_state()
-        raise
-    deal["message_id"] = trade_message.message_id
-    save_state()
-    asyncio.create_task(timeout_cancel(chat_id, trade_number, 600))
+    await activate_trade(message, deal_key)
     return deal_key
 
 
@@ -882,12 +853,10 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
         f"💳 Jami: {format_amount(invite['price'] + fee)} so‘m\n\n"
         f"Sherigingizga shu havolani yuboring:\n{link}\n\n"
         "Havola 30 daqiqa amal qiladi. Havolani birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi. "
-        "Uni faqat savdodagi sherigingizga yuboring.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url),
-        ]]),
+        "Uni faqat savdodagi sherigingizga yuboring.\n\n"
+        f'<a href="{html.escape(share_url, quote=True)}">📤 Sherikka yuborish</a>',
+        reply_markup=home_keyboard(user_id),
     )
-    await message.answer("Sherigingiz havolani ochgach, savdo tanlangan guruhda ochiladi.", reply_markup=home_keyboard(user_id))
 
 
 async def create_invite(message: types.Message, draft: dict):
@@ -977,18 +946,10 @@ async def join_trade_invite(message: types.Message, user: types.User, token: str
                 return await message.answer("Savdoni ochishda xato yuz berdi. Holatni admin bilan tekshiring; havolani qayta ochishingiz mumkin.", reply_markup=home_keyboard(user.id))
         key = (chat_id, invite["trade_number"])
         deal = savdo_ma_lumotlari[key]
-        notice = "Ikkala tomon guruhdagi «Roziman» tugmasini bossin." if deal["requires_consent"] else "Savdo to‘lov bosqichiga o‘tdi."
+        text = f"✅ SAVDO #{key[1]} ga qo‘shildingiz."
         if deal["status"] == "Adminlikda xatolik":
-            notice = "Adminlik berishda xato yuz berdi. Guruh admini bot huquqlarini tekshirsin."
-        await message.answer(f"✅ SAVDO #{key[1]} ga qo‘shildingiz.\n{notice}", reply_markup=home_keyboard(user.id))
-        try:
-            await bot.send_message(
-                invite["created_by"],
-                f"🤝 {await get_user_info(user.id)} SAVDO #{key[1]} ga qo‘shildi.\n{notice}",
-                reply_markup=home_keyboard(invite["created_by"]),
-            )
-        except Exception as exc:
-            logging.warning("Taklif egasiga bildirishnoma yuborilmadi: %s", exc)
+            text += "\nAdminlik berishda xato yuz berdi. Guruh admini bot huquqlarini tekshirsin."
+        await message.answer(text, reply_markup=home_keyboard(user.id))
 
 
 @dp.callback_query(F.data.startswith("invite_join:"))
@@ -1613,7 +1574,7 @@ Guruh bitta bo‘lsa avtomatik tanlanadi; bir nechta bo‘lsa o‘zingiz tanlays
 O‘z rolingiz va summani kiriting. Bot bergan taklif havolasini sherigingizga yuboring.
 Sherigingiz havolani ochgach savdo tanlangan guruhda ochiladi. Username yoki ID kiritish shart emas.
 Taklif havolasi bir martalik, 30 daqiqa amal qiladi va uni menyudan bekor qilish mumkin.
-Oddiy foydalanuvchi ochgan savdoda ikkala tomon tanlangan guruhda «Roziman» tugmasini bosadi.
+Sherigingiz havolani ochgach, ikkala qatnashchiga guruhda vaqtinchalik adminlik beriladi va savdo boshlanadi.
 Adminga shaxsiy menyuda «Savdo boshlash» va «Admin sozlamalari» chiqadi.
 
 Guruhda quyidagi buyruq bilan savdo ochish faqat adminlar uchun:
@@ -1626,8 +1587,7 @@ Oluvchi va sotuvchi. Narx: 100000 yoki 100.000
 \U0001f464 USER - ID, @username yoki profil havolasi
 s - sotuvchi | o - oluvchi
 
-Oddiy foydalanuvchi ochgan savdoda ikkala tomon ham «Roziman» tugmasini bosishi kerak.
-Admin ochgan savdo rozilik so‘ralmasdan to‘lov bosqichiga o‘tadi.
+Yangi savdolarda alohida «Roziman» bosqichi yo‘q. To‘lov tasdig‘i uchun admin /confirm buyrug‘ini ishlatadi.
 
 Quyidagi boshqaruv buyruqlari faqat adminlar uchun:
 \U0001f3c1 <code>/end RAQAM</code> - savdoni yakunlash yoki yakunlash tasdig‘ini kutayotgan savdoni admin sifatida to‘liq yopish

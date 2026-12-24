@@ -24,7 +24,7 @@
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 
-Oddiy foydalanuvchining sherigi qo‘shilgach, rozilik tugmasi tanlangan guruhga yuboriladi. Ikkala qatnashchi ham guruhda `Roziman` tugmasini bosgach, adminlik beriladi va savdo to‘lov bosqichiga o‘tadi. Havolani ochish ikki tomon roziligi hisoblanmaydi. Admin yaratgan taklifda sherik qo‘shilgach savdo ikki tomon roziligini kutmasdan to‘lov bosqichiga o‘tadi. Qoidani havolani ochgan odamning emas, taklifni yaratgan odamning adminlik maqomi belgilaydi.
+Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtinchalik adminlik beriladi. Sotuvchiga `SOTUVCHI #RAQAM`, oluvchiga `OLUVCHI #RAQAM` unvoni qo‘yiladi va savdo darhol to‘lov bosqichiga o‘tadi. Guruhdagi xabarda ikkala qatnashchining bosiladigan profil havolalari ko‘rsatiladi. Oddiy foydalanuvchi va admin yaratgan yangi savdolarda qo‘shimcha tasdiqlash bloki yoki `Roziman` tugmasi chiqmaydi. Pul tushganini admin `/confirm` orqali alohida tasdiqlaydi.
 
 Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Taklifni bekor qilish` yoki shaxsiy `/cancel` bilan uni bekor qilish mumkin. Har bir foydalanuvchida bir vaqtning o‘zida bitta faol kutayotgan taklif bo‘ladi. Sherik qo‘shilgandan keyin ochilgan savdoni guruhda admin boshqaradi.
 

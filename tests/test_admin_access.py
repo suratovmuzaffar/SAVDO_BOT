@@ -311,28 +311,35 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     def promotions(self):
         return [m for m in self.session.calls if m.__class__.__name__ == "PromoteChatMember" and m.can_manage_chat]
 
-    async def test_ordinary_user_opens_trade_requiring_both_consents(self):
+    def legacy_pending_trade(self):
+        """Eski versiyadan saqlangan pending savdolar uchun moslik fixture."""
+        key = (self.session.group.id, 1)
+        self.app.savdo_ma_lumotlari[key] = {
+            "sotuvchi_id": 11, "oluvchi_id": 22, "status": self.app.STATUS_PENDING,
+            "created_by": 11, "requires_consent": True, "price": 100000,
+            "service_fee": 10000, "total": 110000,
+        }
+        self.app.pending_deals[key] = set()
+        self.app.save_state()
+        return key
+
+    async def test_ordinary_invite_join_immediately_promotes_both_without_consent_block(self):
         self.setup_trade_group()
         key = await self.open_trade()
         deal = self.app.savdo_ma_lumotlari[key]
-        self.assertEqual(deal["status"], self.app.STATUS_PENDING)
-        self.assertTrue(deal["requires_consent"])
-        self.assertEqual(deal["created_by"], 11)
-        self.assertEqual(self.app.pending_deals[key], set())
-        self.assertEqual(self.promotions(), [])
-        group_reply = [m for m in self.replies() if m.chat_id == self.session.group.id][-1]
-        self.assertEqual(group_reply.reply_markup.inline_keyboard[0][0].callback_data, "savdo_start:1")
-        await self.consent(11)
-        self.assertEqual(self.app.pending_deals[key], {11})
-        self.assertEqual(deal["status"], self.app.STATUS_PENDING)
-        self.assertEqual(self.promotions(), [])
-        await self.consent(22)
         self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertFalse(deal["requires_consent"])
+        self.assertEqual(deal["created_by"], 11)
         self.assertNotIn(key, self.app.pending_deals)
         self.assertEqual(len(self.promotions()), 2)
-        edits = [m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"]
-        self.assertIsNone(edits[-1].reply_markup)
         self.assertIn("payment_message_id", deal)
+        group_replies = [m for m in self.replies() if m.chat_id == self.session.group.id]
+        self.assertTrue(all(m.reply_markup is None for m in group_replies))
+        self.assertFalse(any("TASDIQLASHDA" in m.text or "Roziman" in m.text for m in group_replies))
+        self.assertIn("tg://user?id=11", group_replies[0].text)
+        self.assertIn("tg://user?id=22", group_replies[0].text)
+        titles = [m.custom_title for m in self.session.calls if m.__class__.__name__ == "SetChatAdministratorCustomTitle"]
+        self.assertCountEqual(titles, ["OLUVCHI #1", "SOTUVCHI #1"])
 
     async def test_env_admin_trade_bypasses_consent_and_persists_payment(self):
         self.setup_trade_group()
@@ -364,16 +371,16 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         key = await self.open_trade(user_id=44)
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
-    async def test_admin_without_promotion_rights_must_get_consent(self):
+    async def test_invite_creator_without_admin_rights_still_starts_after_partner_join(self):
         self.setup_trade_group()
         self.session.member_roles[44] = "administrator"
         self.session.no_promotion_users.add(44)
         key = await self.open_trade(user_id=44)
-        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PENDING)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
     async def test_outsider_and_duplicate_consent_do_not_start_trade(self):
         self.setup_trade_group()
-        key = await self.open_trade()
+        key = self.legacy_pending_trade()
         await self.consent(33)
         self.assertEqual(self.app.pending_deals[key], set())
         await self.consent(11)
@@ -383,7 +390,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_parallel_consents_start_trade_only_once(self):
         self.setup_trade_group()
-        key = await self.open_trade()
+        key = self.legacy_pending_trade()
         await asyncio.gather(self.consent(11), self.consent(22), self.consent(22))
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
         self.assertEqual(len(self.promotions()), 2)
@@ -404,7 +411,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         for command in ("/confirm 1", "/end 1", "/cancel 1"):
             await self.send(command, chat_id=self.session.group.id, user_id=11)
             self.assertIn("Faqat ADMIN", self.replies()[-1].text)
-        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PENDING)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
     async def test_missing_bot_rights_prevent_both_trade_flows(self):
         self.setup_trade_group()
@@ -425,7 +432,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pending_trade_survives_restart_and_still_requires_both(self):
         self.setup_trade_group()
-        key = await self.open_trade()
+        key = self.legacy_pending_trade()
         await self.consent(11)
         self.app.pending_deals.clear()
         self.app.savdo_ma_lumotlari.clear()
@@ -437,7 +444,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_help_is_available_to_regular_user(self):
         await self.send("/help", chat_id=11, user_id=11)
-        self.assertIn("Oddiy foydalanuvchi", self.replies()[-1].text)
+        self.assertIn(self.app.TRADE_START, self.replies()[-1].text)
 
     async def test_single_group_wizard_skips_group_picker(self):
         self.setup_trade_group()
@@ -463,9 +470,10 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         deal = self.app.savdo_ma_lumotlari[(other, 1)]
         self.assertEqual((deal["sotuvchi_id"], deal["oluvchi_id"]), (22, 11))
         group_posts = [m for m in self.replies() if m.chat_id < 0]
-        self.assertEqual(len(group_posts), 1)
+        self.assertEqual(len(group_posts), 2)
         self.assertEqual(group_posts[0].chat_id, other)
-        self.assertIn("Roziman", group_posts[0].text)
+        self.assertIn("TO‘LOVDA", group_posts[0].text)
+        self.assertTrue(all(m.reply_markup is None for m in group_posts))
 
     async def test_blocked_group_not_offered_in_private_picker(self):
         self.setup_trade_group()
@@ -524,8 +532,10 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(deal["requires_consent"])
         self.assertEqual(deal["status"], self.app.STATUS_PAYING)
         self.assertTrue(all(m.reply_markup is None for m in self.replies() if m.chat_id < 0))
-        buttons = [row[0].text for row in self.replies()[-1].reply_markup.keyboard]
-        self.assertEqual(buttons, [self.app.TRADE_START, self.app.ADMIN_SETTINGS])
+        creator_reply = [method for method in self.replies() if method.chat_id == 1][-1]
+        buttons = [row[0].text for row in creator_reply.reply_markup.keyboard]
+        self.assertIn(self.app.TRADE_START, buttons)
+        self.assertIn(self.app.ADMIN_SETTINGS, buttons)
 
     async def test_ordinary_group_command_no_longer_creates_trade(self):
         self.setup_trade_group()
@@ -608,19 +618,19 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(joined_by, (22, 33))
         deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
         self.assertEqual(deal["oluvchi_id"], joined_by)
-        self.assertEqual(len([m for m in self.replies() if m.chat_id < 0]), 1)
+        self.assertEqual(len([m for m in self.replies() if m.chat_id < 0]), 2)
         await self.send(f"/start join_{token}", chat_id=joined_by, user_id=joined_by)
         self.assertEqual(len(self.app.savdo_ma_lumotlari), 1)
 
-    async def test_link_creator_is_used_for_admin_bypass_not_the_joining_partner(self):
+    async def test_invite_join_starts_without_consent_even_when_creator_is_not_admin(self):
         self.setup_trade_group()
         token = await self.make_invite(user_id=11)
         await self.send(f"/start join_{token}", chat_id=1, user_id=1)
         deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
         self.assertEqual(deal["created_by"], 11)
-        self.assertTrue(deal["requires_consent"])
-        self.assertEqual(deal["status"], self.app.STATUS_PENDING)
-        self.assertEqual(self.promotions(), [])
+        self.assertFalse(deal["requires_consent"])
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertEqual(len(self.promotions()), 2)
 
     async def test_cancelled_invite_cannot_be_used_and_other_user_cannot_cancel_it(self):
         self.setup_trade_group()
@@ -722,7 +732,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_callback_acknowledgement_failure_does_not_block_both_consents(self):
         self.setup_trade_group()
-        key = await self.open_trade()
+        key = self.legacy_pending_trade()
         await self.consent(11)
         original = self.session.make_request
         failed = False
