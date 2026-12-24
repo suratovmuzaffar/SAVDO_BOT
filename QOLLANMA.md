@@ -24,7 +24,7 @@
 
 Taklif kartasi `✨ SAVDO ⚪️ CHAQIRUVDA` shablonida chiqadi: rol, narx, xizmat haqi, jami to‘lov va 30 daqiqalik muddat ko‘rsatiladi. Sizga ko‘rsatilgan xabarda taklif havolasi bo‘lmaydi; `📤 Sherikka yuborish` tugmasi sherigingizga shu shablon va oxirida `🔗 Havola: ...` matnini tayyorlaydi. Rol har bir qatnashchiga mos ko‘rsatiladi.
 
-Guruhga o‘tish tugmasi taklif kartasi ostida bo‘ladi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak.
+Guruh taklif kartasining ichida `👥 Savdo guruh: ...` qatorida ko‘rsatiladi, alohida guruh tugmasi yo‘q. Shu qator sherikka yuboriladigan matnda ham bor. Bot kartasida guruh nomi havolali, Telegram ulashish matnida esa nom yonida guruh havolasi ko‘rsatiladi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak.
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 

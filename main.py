@@ -850,23 +850,28 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
     header = "✨ SAVDO  ⚪️ CHAQIRUVDA"
     creator_role = "🧑‍💼 Sotuvchi" if invite["creator_role"] == "seller" else "🛒 Oluvchi"
     partner_role = "🛒 Oluvchi" if invite["creator_role"] == "seller" else "🧑‍💼 Sotuvchi"
-    def invitation_body(role):
+    def invitation_body(role, html_group=False):
+        group_label = html.escape(title) if html_group else title
+        if group_url:
+            group_label = (
+                f'<a href="{html.escape(group_url, quote=True)}">{group_label}</a>'
+                if html_group else f"{title} ({group_url})"
+            )
         return (
             "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
             f"🥋 Rolingiz: {role}\n"
             f"💵 Narx: {format_amount(invite['price'])} so‘m\n"
             f"💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
-            f"💳 To‘lanishi kerak: {format_amount(invite['price'] + fee)} so‘m\n\n"
+            f"💳 To‘lanishi kerak: {format_amount(invite['price'] + fee)} so‘m\n"
+            f"👥 Savdo guruh: {group_label}\n\n"
             "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
             "🕰 Havola 30 daqiqa amal qiladi. 🤝 Havolani savdo sherigingizga yuboring"
         )
     shared_text = f"{header}\n\n{invitation_body(partner_role)}\n\n🔗 Havola: {link}"
     share_url = "https://t.me/share/url?" + urlencode({"url": "", "text": shared_text})
     rows = [[InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url)]]
-    if group_url:
-        rows.append([InlineKeyboardButton(text=f"👥 {title}"[:64], url=group_url)])
     await message.answer(
-        f"<b>{header}</b>\n\n{invitation_body(creator_role)}",
+        f"<b>{header}</b>\n\n{invitation_body(creator_role, html_group=True)}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         disable_web_page_preview=True,
     )
