@@ -8,10 +8,13 @@ import time
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from aiogram import Bot, Dispatcher, types
+from aiogram import BaseMiddleware, Bot, Dispatcher, types
 from aiogram.enums import ParseMode
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+    KeyboardButtonRequestChat, ReplyKeyboardMarkup,
+)
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram import F
 from dotenv import load_dotenv
@@ -109,8 +112,35 @@ savdo_ma_lumotlari = {}
 next_trade_number = 1
 known_users = {}
 known_groups = {}
+allowed_groups = set()
 blocked_groups = set()
+admin_waiting_group = set()
+admin_selected_group = {}
+GROUP_REQUEST_ID = 1741
+ADMIN_SETTINGS = "⚙️ Admin sozlamalari"
+ADMIN_GROUPS = "👥 Ruxsat berilgan guruhlar"
+ADMIN_ADD_GROUP = "+ Guruh qo‘shish"
+ADMIN_BACK = "⬅️ Orqaga"
+ADMIN_REMOVE_GROUP = "🗑 Ruxsatni olib tashlash"
+ADMIN_LEAVE_GROUP = "🚪 Guruhdan chiqish"
 state_path = Path(__file__).resolve().parent / ".savdo_state.json"
+
+
+class AllowedGroupsMiddleware(BaseMiddleware):
+    """Ruxsat berilmagan guruh yangilanishlarini handlerlardan oldin tashlaydi."""
+
+    async def __call__(self, handler, event, data):
+        update = event.event if isinstance(event, types.Update) else event
+        chat = getattr(update, "chat", None)
+        if chat is None:
+            chat = getattr(getattr(update, "message", None), "chat", None)
+        if chat is not None and chat.type != "private" and chat.id not in allowed_groups:
+            return None
+        return await handler(event, data)
+
+
+dp.update.outer_middleware(AllowedGroupsMiddleware())
+
 
 def load_state():
     global next_trade_number
@@ -121,6 +151,8 @@ def load_state():
         next_trade_number = int(data.get("next_trade_number", 1))
         known_users.update(data.get("known_users", {}))
         known_groups.update({str(k): v for k, v in data.get("known_groups", {}).items()})
+        # Eski known_groups avtomatik topilgan guruhlar; ularga ruxsat bermaymiz.
+        allowed_groups.update(map(int, data.get("allowed_groups", [])))
         blocked_groups.update(map(int, data.get("blocked_groups", [])))
         for item in data.get("deals", []):
             deal_key = (int(item["chat_id"]), int(item["trade_number"]))
@@ -181,13 +213,16 @@ def save_state():
             "deals": deals,
             "known_users": known_users,
             "known_groups": known_groups,
+            "allowed_groups": sorted(allowed_groups),
             "blocked_groups": list(blocked_groups),
         }
         temp_path = state_path.with_suffix(".tmp")
         temp_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temp_path.replace(state_path)
+        return True
     except Exception as e:
         logging.error("SAVDO HOLATINI SAQLASH XATOSI: %s", e)
+        return False
 
 def remember_user(chat_id: int, user: types.User):
     prefix = f"{chat_id}:"
@@ -210,7 +245,7 @@ def remember_user(chat_id: int, user: types.User):
 
 
 def remember_group(chat: types.Chat):
-    if chat.type not in ("group", "supergroup"):
+    if chat.type not in ("group", "supergroup") or chat.id not in allowed_groups:
         return
     key = str(chat.id)
     info = {"title": chat.title or str(chat.id), "username": chat.username}
@@ -447,6 +482,8 @@ async def revoke_permissions(chat_id: int, oluvchi_id: int, sotuvchi_id: int, tr
 async def timeout_cancel(chat_id: int, trade_number: int, wait_seconds: float = 600):
     """10 daqiqa ichida rozilik bermasa savdoni bekor qiladi"""
     await asyncio.sleep(wait_seconds)
+    if chat_id not in allowed_groups:
+        return
     deal_key = (chat_id, trade_number)
     deal = savdo_ma_lumotlari.get(deal_key)
     if deal_key in pending_deals and deal and deal.get("status") == STATUS_PENDING:
@@ -592,16 +629,211 @@ async def on_trade_rating_clicked(call: types.CallbackQuery):
             await call.message.answer(f"⭐ Savdo #{trade_number}: ikki tomon ham baholadi. Rahmat!")
     except Exception as e:
         await call.answer(f"⚠️ XATOLIK: {str(e)}", show_alert=True)
+
+
+def admin_keyboard(rows: list[list[str | KeyboardButton]]) -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [item if isinstance(item, KeyboardButton) else KeyboardButton(text=item) for item in row]
+            for row in rows
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
+def admin_home_keyboard() -> ReplyKeyboardMarkup:
+    return admin_keyboard([[ADMIN_SETTINGS]])
+
+
+def group_button_text(chat_id: int) -> str:
+    info = known_groups.get(str(chat_id), {})
+    title = info.get("title") or str(chat_id)
+    marker = "🚫" if chat_id in blocked_groups else "👥"
+    return f"{marker} {title[:45]} · {chat_id}"
+
+
+async def send_admin_groups(message: types.Message):
+    admin_waiting_group.discard(message.from_user.id)
+    admin_selected_group.pop(message.from_user.id, None)
+    ordered = sorted(allowed_groups, key=lambda cid: known_groups.get(str(cid), {}).get("title", "").lower())
+    rows = [[group_button_text(chat_id)] for chat_id in ordered]
+    rows.extend([[ADMIN_ADD_GROUP], [ADMIN_BACK]])
+    await message.answer(
+        "Savdoga ruxsat berilgan guruhlar:" if ordered else "Hozircha savdoga ruxsat berilgan guruh yo‘q. Guruh qo‘shing.",
+        reply_markup=admin_keyboard(rows),
+    )
+
+
+async def request_admin_group(message: types.Message):
+    admin_waiting_group.add(message.from_user.id)
+    admin_selected_group.pop(message.from_user.id, None)
+    picker = KeyboardButton(
+        text="📂 Guruhni tanlash",
+        request_chat=KeyboardButtonRequestChat(
+            request_id=GROUP_REQUEST_ID, chat_is_channel=False, bot_is_member=True,
+        ),
+    )
+    await message.answer(
+        "Avval botni guruhga admin qilib qo‘shing va admin qo‘shish huquqini bering.\n\n"
+        "Pastdagi tugmadan guruhni tanlang yoki guruh IDsi (-100...) / @username / ochiq t.me havolasini yuboring.",
+        reply_markup=admin_keyboard([[picker], [ADMIN_BACK]]),
+    )
+
+
+async def add_allowed_group(message: types.Message):
+    shared = message.chat_shared
+    if shared:
+        if shared.request_id != GROUP_REQUEST_ID:
+            return await message.answer("Guruhni menyudagi tugma orqali qayta tanlang.")
+        target = shared.chat_id
+    else:
+        value = (message.text or "").strip()
+        if re.fullmatch(r"-\d+", value):
+            target = int(value)
+        elif re.fullmatch(r"@[A-Za-z0-9_]{5,}", value):
+            target = value
+        else:
+            match = re.fullmatch(r"https?://(?:www\.)?t\.me/([A-Za-z0-9_]{5,})/?", value)
+            if not match:
+                return await message.answer("Guruh IDsi (-100...), @username yoki ochiq t.me havolasini yuboring.")
+            target = "@" + match.group(1)
+    try:
+        chat = await bot.get_chat(target)
+        if chat.type not in ("group", "supergroup"):
+            return await message.answer("Faqat guruh yoki superguruh qo‘shish mumkin.")
+        member = await bot.get_chat_member(chat.id, (await bot.get_me()).id)
+        if member.status != "administrator" or not getattr(member, "can_promote_members", False):
+            return await message.answer("Bot guruhda admin bo‘lishi va admin qo‘shish huquqiga ega bo‘lishi kerak. So‘ng qayta qo‘shing.")
+    except Exception as exc:
+        logging.warning("Guruh qo‘shish tekshiruvi bajarilmadi: %s", exc)
+        return await message.answer("Guruh topilmadi yoki bot unga kira olmaydi. Botni guruhga admin qilib qo‘shing va qayta urinib ko‘ring.")
+    already_allowed = chat.id in allowed_groups
+    previous_info = known_groups.get(str(chat.id))
+    allowed_groups.add(chat.id)
+    known_groups[str(chat.id)] = {"title": chat.title or str(chat.id), "username": chat.username}
+    if not save_state():
+        if not already_allowed:
+            allowed_groups.discard(chat.id)
+        if previous_info is None:
+            known_groups.pop(str(chat.id), None)
+        else:
+            known_groups[str(chat.id)] = previous_info
+        return await message.answer("Guruh ruxsatini saqlab bo‘lmadi. Qayta urinib ko‘ring.")
+    if not already_allowed:
+        for (deal_chat_id, trade_number), deal in list(savdo_ma_lumotlari.items()):
+            if deal_chat_id == chat.id and deal.get("status") == STATUS_PENDING:
+                elapsed = time.time() - deal.get("created_at", time.time())
+                asyncio.create_task(timeout_cancel(chat.id, trade_number, max(0, 600 - elapsed)))
+    await message.answer(
+        f"{'ℹ️ Guruh allaqachon ro‘yxatda' if already_allowed else '✅ Guruhga savdo uchun ruxsat berildi'}: {html.escape(chat.title or str(chat.id))}"
+    )
+    await send_admin_groups(message)
+
+
+async def send_admin_group(message: types.Message, chat_id: int):
+    if chat_id not in allowed_groups:
+        return await send_admin_groups(message)
+    admin_selected_group[message.from_user.id] = chat_id
+    admin_waiting_group.discard(message.from_user.id)
+    info = known_groups.get(str(chat_id), {})
+    try:
+        member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
+        role = "✅ Admin" if member.status == "administrator" else "⚠️ Admin emas yoki guruhda yo‘q"
+        promotion = "✅ Bor" if getattr(member, "can_promote_members", False) else "❌ Yo‘q"
+    except Exception:
+        role, promotion = "⚠️ Tekshirib bo‘lmadi", "Noma’lum"
+    toggle = "✅ Blokdan ochish" if chat_id in blocked_groups else "🚫 Yangi savdoni bloklash"
+    await message.answer(
+        f"<b>{html.escape(info.get('title') or str(chat_id))}</b>\n"
+        f"ID: <code>{chat_id}</code>\nBot holati: {role}\nAdmin qo‘shish huquqi: {promotion}\n"
+        f"Yangi savdolar: {'🚫 Bloklangan' if chat_id in blocked_groups else '✅ Ochiq'}",
+        reply_markup=admin_keyboard([[toggle], [ADMIN_REMOVE_GROUP], [ADMIN_LEAVE_GROUP], [ADMIN_BACK]]),
+    )
+
+
+def group_has_open_deals(chat_id: int) -> bool:
+    return any(
+        key[0] == chat_id and deal.get("status") not in TERMINAL_TRADE_STATUSES
+        for key, deal in savdo_ma_lumotlari.items()
+    )
+
+
+async def remove_allowed_group(message: types.Message, chat_id: int, leave: bool = False):
+    if chat_id not in allowed_groups:
+        return await send_admin_groups(message)
+    if group_has_open_deals(chat_id):
+        return await message.answer("Bu guruhda yopilmagan savdolar bor. Avval ularni yakunlang yoki bekor qiling.")
+    previous_info = known_groups.get(str(chat_id))
+    was_blocked = chat_id in blocked_groups
+    allowed_groups.discard(chat_id)
+    blocked_groups.discard(chat_id)
+    known_groups.pop(str(chat_id), None)
+    if not save_state():
+        allowed_groups.add(chat_id)
+        if was_blocked:
+            blocked_groups.add(chat_id)
+        if previous_info is not None:
+            known_groups[str(chat_id)] = previous_info
+        return await message.answer("Ruxsatni olib tashlashni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
+    if leave:
+        try:
+            await bot.leave_chat(chat_id)
+        except Exception as exc:
+            logging.warning("Guruhdan chiqib bo‘lmadi: %s", exc)
+            await message.answer("Ruxsat olib tashlandi, bot bu guruhda javob bermaydi. Lekin guruhdan chiqib bo‘lmadi; botni guruhdan qo‘lda chiqarishingiz mumkin.")
+            return await send_admin_groups(message)
+    await message.answer("✅ Guruhdan chiqildi va ruxsat olib tashlandi." if leave else "✅ Guruh ruxsat ro‘yxatidan olib tashlandi. Bot endi u yerda javob bermaydi.")
+    await send_admin_groups(message)
+
+
+@dp.message(
+    F.chat.type == "private", F.from_user.id.in_(ADMINS),
+    F.chat_shared | (F.text & ~F.text.startswith("/")),
+)
+async def admin_menu_message(message: types.Message):
+    user_id = message.from_user.id
+    text = message.text or ""
+    if text == ADMIN_SETTINGS:
+        admin_waiting_group.discard(user_id)
+        admin_selected_group.pop(user_id, None)
+        return await message.answer("⚙️ Admin sozlamalari", reply_markup=admin_keyboard([[ADMIN_GROUPS], [ADMIN_BACK]]))
+    if text in (ADMIN_GROUPS, "👥 Qo‘shilgan guruhlar"):
+        return await send_admin_groups(message)
+    if text == ADMIN_ADD_GROUP:
+        return await request_admin_group(message)
+    if text == ADMIN_BACK:
+        if user_id in admin_waiting_group or user_id in admin_selected_group:
+            return await send_admin_groups(message)
+        return await message.answer("Bot boshqaruv paneli:", reply_markup=admin_home_keyboard())
+    for chat_id in allowed_groups:
+        if text == group_button_text(chat_id):
+            return await send_admin_group(message, chat_id)
+    if user_id in admin_waiting_group:
+        return await add_allowed_group(message)
+    selected = admin_selected_group.get(user_id)
+    if selected in allowed_groups:
+        if text in ("✅ Blokdan ochish", "🚫 Yangi savdoni bloklash"):
+            if text == "🚫 Yangi savdoni bloklash":
+                blocked_groups.add(selected)
+            else:
+                blocked_groups.discard(selected)
+            save_state()
+            return await send_admin_group(message, selected)
+        if text in (ADMIN_REMOVE_GROUP, ADMIN_LEAVE_GROUP):
+            return await remove_allowed_group(message, selected, leave=text == ADMIN_LEAVE_GROUP)
+    await message.answer("Menyudan kerakli bo‘limni tanlang.", reply_markup=admin_home_keyboard())
+
+
 @dp.message(Command("start"))
 async def start_savdo(message: types.Message):
     """Savdo ochib, ikki tomondan rozilik so?raydi."""
     global next_trade_number
     if message.chat.type == "private":
         if message.from_user and message.from_user.id in ADMINS:
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="⚙️ Admin sozlamalari", callback_data="admin:home")]
-            ])
-            return await message.answer("Bot boshqaruv paneli:", reply_markup=keyboard)
+            admin_waiting_group.discard(message.from_user.id)
+            admin_selected_group.pop(message.from_user.id, None)
+            return await message.answer("Bot boshqaruv paneli:", reply_markup=admin_home_keyboard())
         return await message.answer("Savdo botiga xush kelibsiz. Savdoda qatnashish uchun /help buyrug‘ini yuboring.")
     if message.chat.type not in ("group", "supergroup"):
         return await message.answer("Buyruqni savdo guruhida yuboring.")
@@ -973,92 +1205,18 @@ async def admin_panel_allowed(call: types.CallbackQuery) -> bool:
     return False
 
 
-async def show_admin_groups(call: types.CallbackQuery):
-    if not known_groups:
-        await call.message.edit_text("Hali guruhlar ro‘yxati yo‘q. Botni guruhga qo‘shib, u yerda biror xabar yuboring.")
-        return
-    rows = []
-    for chat_id, info in sorted(known_groups.items(), key=lambda item: item[1].get("title", "").lower()):
-        group_id = int(chat_id)
-        title = info.get("title") or chat_id
-        marker = "🚫 " if group_id in blocked_groups else "👥 "
-        rows.append([InlineKeyboardButton(text=f"{marker}{title}"[:64], callback_data=f"admin:g:{group_id}")])
-    rows.append([InlineKeyboardButton(text="⬅️ Orqaga", callback_data="admin:home")])
-    await call.message.edit_text("Qo‘shilgan guruhlar:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-
-
-async def show_admin_group(call: types.CallbackQuery, chat_id: int):
-    info = known_groups.get(str(chat_id))
-    if not info:
-        return await call.answer("Guruh ro‘yxatda topilmadi.", show_alert=True)
-    try:
-        bot_member = await bot.get_chat_member(chat_id, (await bot.get_me()).id)
-        role = {"creator": "Guruh egasi", "administrator": "Administrator", "member": "A’zo", "restricted": "Cheklangan", "left": "Guruhda yo‘q", "kicked": "Guruhdan chiqarilgan"}.get(bot_member.status, bot_member.status)
-        flags = [
-            ("can_manage_chat", "Guruhni boshqarish"),
-            ("can_delete_messages", "Xabarlarni o‘chirish"),
-            ("can_restrict_members", "A’zolarni cheklash"),
-            ("can_promote_members", "Admin qo‘shish"),
-            ("can_invite_users", "A’zo taklif qilish"),
-            ("can_pin_messages", "Xabar qadash"),
-            ("can_manage_video_chats", "Video chat boshqarish"),
-            ("can_manage_topics", "Mavzularni boshqarish"),
-            ("can_change_info", "Guruh ma’lumotlarini o‘zgartirish"),
-        ]
-        permissions = "\n".join(f"{'✅' if getattr(bot_member, key, False) else '❌'} {label}" for key, label in flags)
-    except Exception as exc:
-        role = "Tekshirib bo‘lmadi"
-        permissions = f"Huquqlarni olishda xato: {html.escape(str(exc))}"
-    blocked = chat_id in blocked_groups
-    toggle_text = "✅ Blokdan ochish" if blocked else "🚫 Yangi savdoni bloklash"
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=toggle_text, callback_data=f"admin:toggle:{chat_id}")],
-        [InlineKeyboardButton(text="🚪 Guruhdan chiqish", callback_data=f"admin:leave:{chat_id}")],
-        [InlineKeyboardButton(text="⬅️ Guruhlar", callback_data="admin:groups")],
-    ])
-    await call.message.edit_text(
-        f"<b>{html.escape(info.get('title') or str(chat_id))}</b>\n"
-        f"ID: <code>{chat_id}</code>\nBot holati: <b>{html.escape(role)}</b>\n"
-        f"Yangi savdolar: {'🚫 Bloklangan' if blocked else '✅ Ochiq'}\n\n{permissions}",
-        reply_markup=keyboard,
-    )
-
-
 @dp.callback_query(F.data.startswith("admin:"))
 async def admin_panel_callback(call: types.CallbackQuery):
+    """Eski inline menyularni pastki klaviatura menyusiga almashtiradi."""
     if not await admin_panel_allowed(call):
         return
-    if not call.message:
-        return await call.answer("Xabar topilmadi.", show_alert=True)
-    parts = (call.data or "").split(":")
-    if parts[1] == "home":
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="👥 Qo‘shilgan guruhlar", callback_data="admin:groups")]
-        ])
-        await call.message.edit_text("⚙️ <b>Admin sozlamalari</b>", reply_markup=keyboard)
-    elif parts[1] == "groups":
-        await show_admin_groups(call)
-    elif len(parts) == 3 and parts[1] == "g":
-        await show_admin_group(call, int(parts[2]))
-    elif len(parts) == 3 and parts[1] == "toggle":
-        chat_id = int(parts[2])
-        if chat_id in blocked_groups:
-            blocked_groups.remove(chat_id)
-        else:
-            blocked_groups.add(chat_id)
-        save_state()
-        await show_admin_group(call, chat_id)
-    elif len(parts) == 3 and parts[1] == "leave":
-        chat_id = int(parts[2])
-        try:
-            await bot.leave_chat(chat_id)
-            known_groups.pop(str(chat_id), None)
-            blocked_groups.discard(chat_id)
-            save_state()
-            await show_admin_groups(call)
-        except Exception as exc:
-            await call.answer(f"Guruhdan chiqib bo‘lmadi: {exc}", show_alert=True)
     await call.answer()
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    message = call.message.model_copy(update={"from_user": call.from_user}).as_(bot)
+    await send_admin_groups(message)
 
 
 @dp.message(Command("status"))
@@ -1111,12 +1269,9 @@ async def cache_group_usernames(message: types.Message):
 async def track_bot_group_membership(event: types.ChatMemberUpdated):
     if event.chat.type not in ("group", "supergroup"):
         return
-    if event.new_chat_member.status in ("left", "kicked"):
-        known_groups.pop(str(event.chat.id), None)
-        blocked_groups.discard(event.chat.id)
-        save_state()
-    else:
-        remember_group(event.chat)
+    # Guruhdan chiqarilish qo‘lda berilgan ruxsatni o‘zgartirmaydi.
+    # Ro‘yxatdagi guruhning holatini admin menyuda ko‘rish mumkin.
+    remember_group(event.chat)
 
 # --- BOTNI ISHGA TUSHIRISH ---
 async def main():
@@ -1125,7 +1280,7 @@ async def main():
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     logging.info("BOT ISHGA TUSHMOQDA...")
     for (chat_id, trade_number), deal in list(savdo_ma_lumotlari.items()):
-        if deal["status"] == STATUS_PENDING:
+        if chat_id in allowed_groups and deal["status"] == STATUS_PENDING:
             elapsed = time.time() - deal.get("created_at", time.time())
             asyncio.create_task(timeout_cancel(chat_id, trade_number, max(0, 600 - elapsed)))
     try:
