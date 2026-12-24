@@ -227,8 +227,16 @@ def load_state():
         if savdo_ma_lumotlari:
             next_trade_number = max(next_trade_number, max(key[1] for key in savdo_ma_lumotlari) + 1)
         for invite in trade_invites.values():
-            if invite.get("status") == "waiting":
-                invite.pop("trade_number", None)
+            if invite.get("trade_number") is not None:
+                next_trade_number = max(next_trade_number, int(invite["trade_number"]) + 1)
+        migrated = False
+        for invite in trade_invites.values():
+            if invite.get("trade_number") is None:
+                invite["trade_number"] = next_trade_number
+                next_trade_number += 1
+                migrated = True
+        if migrated and not save_state():
+            raise RuntimeError("Taklif raqamlarini saqlab bo‘lmadi.")
         logging.info("Savdo holati diskdan yuklandi: %s ta savdo", len(savdo_ma_lumotlari))
     except Exception as e:
         logging.error("SAVDO HOLATINI YUKLASH XATOSI: %s", e)
@@ -976,7 +984,7 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
     fee = invite.get("service_fee")
     if fee is None:
         fee = calculate_service_fee(invite["price"])
-    header = "✨ SAVDO  ⚪️ CHAQIRUVDA"
+    header = f"✨ SAVDO #{invite['trade_number']} ⚪️ CHAQIRUVDA"
     creator_role = (
         "🧑‍💼 Sotuvchi - 🛒 Oluvchi" if is_admin_invite
         else "🧑‍💼 Sotuvchi" if invite["creator_role"] == "seller" else "🛒 Oluvchi"
@@ -1047,6 +1055,7 @@ async def get_trade_group_url(chat_id: int) -> str | None:
 
 
 async def create_invite(message: types.Message, draft: dict):
+    global next_trade_number
     user_id = message.from_user.id
     chat_id = draft["chat_id"]
     is_admin_invite = draft.get("mode") == "admin"
@@ -1071,7 +1080,10 @@ async def create_invite(message: types.Message, draft: dict):
     service_fee = calculate_service_fee(draft["price"])
     token = new_invite_token()
     now = time.time()
+    trade_number = next_trade_number
+    next_trade_number += 1
     trade_invites[token] = {
+        "trade_number": trade_number,
         "chat_id": chat_id, "created_by": user_id,
         "mode": "admin" if is_admin_invite else "normal",
         "creator_role": draft.get("creator_role"), "price": draft["price"],
@@ -1160,6 +1172,7 @@ async def join_trade_invite(message: types.Message, user: types.User, token: str
                 key = await create_trade(
                     message, chat_id, seller_id, buyer_id, invite["price"],
                     created_by=invite["created_by"], invite_token=root_token,
+                    trade_number=invite["trade_number"],
                     service_fee=invite.get("service_fee"),
                     invite_participants=candidates,
                 )

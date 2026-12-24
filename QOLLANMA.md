@@ -19,8 +19,8 @@
 2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
 3. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi. Sherikning username yoki IDsi so‘ralmaydi.
 4. Summa so‘raladigan xabarda `.env`dagi `SERVICE_FEE_PERCENT` bo‘yicha xizmat haqi foizi va u narx ustiga qo‘shilishi oldindan ko‘rsatiladi. Jami to‘lovni oluvchi to‘laydi.
-5. Summani bir marta yuboring. Bot narx, xizmat haqi, jami summa va `📤 Sherikka yuborish` tugmasi bor kartani chiqaradi. Taklif havolasi xabar matnida ko‘rsatilmaydi va bu bosqichda savdo raqami berilmaydi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
-6. `📤 Sherikka yuborish` tugmasi orqali taklifni sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi; shunda savdo raqami ajratilib, tanlangan guruhda savdo boshlanadi. Bekor qilingan yoki muddati o‘tgan yangi takliflar savdo raqamini band qilmaydi.
+5. Summani bir marta yuboring. Bot narx, xizmat haqi, jami summa va `📤 Sherikka yuborish` tugmasi bor kartani chiqaradi. Shu paytda yagona savdo raqami ajratiladi: `✨ SAVDO #1 ⚪️ CHAQIRUVDA`. Taklif havolasi yaratuvchining xabar matnida ko‘rsatilmaydi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
+6. `📤 Sherikka yuborish` tugmasi orqali taklifni sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi; tanlangan guruhda savdo taklifdagi raqam bilan boshlanadi. Raqam barcha chaqiruv shablonlarida bir xil. Bekor qilingan yoki muddati o‘tgan takliflarning raqamlari qayta ishlatilmaydi; hisoblagich restartdan keyin ham davom etadi.
 
 Taklif kartasi `✨ SAVDO ⚪️ CHAQIRUVDA` shablonida chiqadi: rol, narx, xizmat haqi, jami to‘lov va 30 daqiqalik muddat ko‘rsatiladi. Sizga ko‘rsatilgan xabarda taklif havolasi bo‘lmaydi; `📤 Sherikka yuborish` tugmasi sherigingizga shu shablon va oxirida `🔗 Havola: ...` matnini tayyorlaydi. Rol har bir qatnashchiga mos ko‘rsatiladi.
 
@@ -40,7 +40,7 @@ Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qay
 2. Guruh bitta bo‘lsa avtomatik olinadi, bir nechta bo‘lsa tanlanadi.
 3. Faqat summa so‘raladi. Adminning sotuvchi yoki oluvchi ekanligi so‘ralmaydi; u ushbu savdoni tashkil qiladi.
 4. Chaqiruv kartasida `🛒 Oluvchiga yuborish` va `🧑‍💼 Sotuvchiga yuborish` tugmalari chiqadi. Har biri alohida rolga bog‘langan taklif havolasini yuboradi; yuboriladigan xabarda mos rol ko‘rsatiladi.
-5. Birinchi qatnashchi qo‘shilganda ikkinchisi kutiladi. Ikkalasi o‘z havolasi bilan qo‘shilgach, savdo raqami beriladi, ikkala qatnashchiga vaqtinchalik adminlik beriladi va guruhda savdo boshlanadi. Tashkilotchi admin savdo qatnashchisi hisoblanmaydi.
+5. Taklif yaratilganda savdo raqami ajratiladi; admin, oluvchi va sotuvchi uchun chaqiruv xabarlarida shu raqam ko‘rsatiladi. Birinchi qatnashchi qo‘shilganda ikkinchisi kutiladi. Ikkalasi o‘z havolasi bilan qo‘shilgach, savdo o‘sha raqamda boshlanadi va ikkala qatnashchiga vaqtinchalik adminlik beriladi. Tashkilotchi admin savdo qatnashchisi hisoblanmaydi.
 
 Bir odam ikkala rolni egallay olmaydi va band rolga boshqa odam qo‘shila olmaydi. Qatnashchilar guruhda bo‘lishi kerak. Ikkala havola 30 daqiqa amal qiladi; admin taklifni bekor qilsa ikkovi ham ishlamaydi. Qisman qo‘shilgan qatnashchi va havolalar restartdan keyin saqlanadi. Savdo hali boshlanmagan bo‘lsa, tashkilotchining `.env`dagi adminlik ruxsati olib tashlangach uning admin takliflariga yangi qatnashchi qo‘shilmaydi.
 
