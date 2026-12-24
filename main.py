@@ -842,28 +842,32 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
     if not username:
         raise RuntimeError("Bot username aniqlanmadi.")
     link = f"https://t.me/{username}?start=join_{token}"
-    share_url = "https://t.me/share/url?" + urlencode({"url": link, "text": "Savdoga qo‘shiling"})
     title = known_groups.get(str(invite["chat_id"]), {}).get("title") or str(invite["chat_id"])
     group_url = await get_trade_group_url(invite["chat_id"])
-    group_label = html.escape(title)
-    if group_url:
-        group_label = f'<a href="{html.escape(group_url, quote=True)}">{group_label}</a>'
     fee = invite.get("service_fee")
     if fee is None:
         fee = calculate_service_fee(invite["price"])
+    header = "✨ SAVDO  ⚪️ CHAQIRUVDA"
+    creator_role = "🧑‍💼 Sotuvchi" if invite["creator_role"] == "seller" else "🛒 Oluvchi"
+    partner_role = "🛒 Oluvchi" if invite["creator_role"] == "seller" else "🧑‍💼 Sotuvchi"
+    def invitation_body(role):
+        return (
+            "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+            f"🥋 Rolingiz: {role}\n"
+            f"💵 Narx: {format_amount(invite['price'])} so‘m\n"
+            f"💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
+            f"💳 To‘lanishi kerak: {format_amount(invite['price'] + fee)} so‘m\n\n"
+            "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
+            "🕰 Havola 30 daqiqa amal qiladi. 🤝 Havolani savdo sherigingizga yuboring"
+        )
+    shared_text = f"{header}\n\n{invitation_body(partner_role)}\n\n🔗 Havola: {link}"
+    share_url = "https://t.me/share/url?" + urlencode({"url": "", "text": shared_text})
+    rows = [[InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url)]]
+    if group_url:
+        rows.append([InlineKeyboardButton(text=f"👥 {title}"[:64], url=group_url)])
     await message.answer(
-        "🔗 <b>SHERIK KUTILMOQDA</b>\n\n"
-        f"👥 Savdo guruhi: {group_label}\n"
-        f"Sizning rolingiz: {'Sotuvchi' if invite['creator_role'] == 'seller' else 'Oluvchi'}\n"
-        f"💵 Narx: {format_amount(invite['price'])} so‘m\n"
-        f"💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
-        f"💳 Jami: {format_amount(invite['price'] + fee)} so‘m\n\n"
-        "\n"
-        "Havola 30 daqiqa amal qiladi. Havolani birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi. "
-        "Uni faqat savdodagi sherigingizga yuboring.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url),
-        ]]),
+        f"<b>{header}</b>\n\n{invitation_body(creator_role)}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         disable_web_page_preview=True,
     )
 

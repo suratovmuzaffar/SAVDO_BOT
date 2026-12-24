@@ -22,7 +22,9 @@
 5. Summani bir marta yuboring. Bot narx, xizmat haqi, jami summa va `📤 Sherikka yuborish` tugmasi bor kartani chiqaradi. Taklif havolasi xabar matnida ko‘rsatilmaydi va bu bosqichda savdo raqami berilmaydi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
 6. `📤 Sherikka yuborish` tugmasi orqali taklifni sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi; shunda savdo raqami ajratilib, tanlangan guruhda savdo boshlanadi. Bekor qilingan yoki muddati o‘tgan yangi takliflar savdo raqamini band qilmaydi.
 
-Taklif kartasida guruh nomi bosiladigan havola sifatida chiqadi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak. Havolani olish imkoni bo‘lmasa, guruh nomi oddiy matn sifatida qoladi.
+Taklif kartasi `✨ SAVDO ⚪️ CHAQIRUVDA` shablonida chiqadi: rol, narx, xizmat haqi, jami to‘lov va 30 daqiqalik muddat ko‘rsatiladi. Sizga ko‘rsatilgan xabarda taklif havolasi bo‘lmaydi; `📤 Sherikka yuborish` tugmasi sherigingizga shu shablon va oxirida `🔗 Havola: ...` matnini tayyorlaydi. Rol har bir qatnashchiga mos ko‘rsatiladi.
+
+Guruhga o‘tish tugmasi taklif kartasi ostida bo‘ladi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak.
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 

@@ -607,13 +607,18 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("partner_id", invite)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
-        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+        card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
         self.assertNotIn(token, card.text)
         self.assertNotIn("SAVDO #", card.text)
         self.assertNotIn("Sherigingizga shu havolani yuboring", card.text)
         button = card.reply_markup.inline_keyboard[0][0]
         self.assertEqual(button.text, "📤 Sherikka yuborish")
-        self.assertEqual(parse_qs(urlparse(button.url).query)["url"], [f"https://t.me/test_bot?start=join_{token}"])
+        shared_text = parse_qs(urlparse(button.url).query)["text"][0]
+        self.assertTrue(shared_text.startswith("✨ SAVDO  ⚪️ CHAQIRUVDA"))
+        self.assertIn("🥋 Rolingiz: 🛒 Oluvchi", shared_text)
+        self.assertIn("🥋 Rolingiz: 🧑‍💼 Sotuvchi", card.text)
+        self.assertIn("💳 To‘lanishi kerak: 110 000 so‘m", shared_text)
+        self.assertTrue(shared_text.endswith(f"Havola: https://t.me/test_bot?start=join_{token}"))
         self.assertIn(token, json.loads(self.app.state_path.read_text(encoding="utf-8"))["trade_invites"])
 
     async def test_invite_join_is_one_time_and_parallel_partners_cannot_replace_each_other(self):
@@ -768,7 +773,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
                 await self.send(value, chat_id=11, user_id=11)
                 token, invite = self.app.active_invite(11)
                 self.assertEqual(invite["price"], 100000)
-                card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+                card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
                 self.assertIn("100 000 so‘m", card.text)
                 self.assertIn(token, card.reply_markup.inline_keyboard[0][0].url)
                 self.assertNotIn(11, self.app.trade_drafts)
@@ -806,8 +811,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_public_group_title_is_clickable_in_invite_card(self):
         self.setup_trade_group()
         await self.make_invite()
-        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
-        self.assertIn('href="https://t.me/savdo_test_group"', card.text)
+        card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
+        self.assertEqual(card.reply_markup.inline_keyboard[1][0].url, "https://t.me/savdo_test_group")
         self.assertTrue(card.disable_web_page_preview)
 
     async def test_private_group_uses_its_invite_link(self):
@@ -816,15 +821,15 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             "username": None, "invite_link": "https://t.me/+existing_group_invite",
         })
         await self.make_invite()
-        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
-        self.assertIn('href="https://t.me/+existing_group_invite"', card.text)
+        card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
+        self.assertEqual(card.reply_markup.inline_keyboard[1][0].url, "https://t.me/+existing_group_invite")
 
     async def test_private_group_link_is_created_and_cached_if_missing(self):
         self.setup_trade_group()
         self.session.group = self.session.group.model_copy(update={"username": None})
         await self.make_invite()
-        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
-        self.assertIn('href="https://t.me/+test_created_invite"', card.text)
+        card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
+        self.assertEqual(card.reply_markup.inline_keyboard[1][0].url, "https://t.me/+test_created_invite")
         await self.send(self.app.INVITE_VIEW, chat_id=11, user_id=11)
         calls = [m for m in self.session.calls if m.__class__.__name__ == "CreateChatInviteLink"]
         self.assertEqual(len(calls), 1)
