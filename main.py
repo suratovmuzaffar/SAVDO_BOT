@@ -213,8 +213,9 @@ def load_state():
                 trade_ratings[deal_key] = deal["ratings"]
         if savdo_ma_lumotlari:
             next_trade_number = max(next_trade_number, max(key[1] for key in savdo_ma_lumotlari) + 1)
-        if trade_invites:
-            next_trade_number = max(next_trade_number, max(int(invite["trade_number"]) for invite in trade_invites.values()) + 1)
+        for invite in trade_invites.values():
+            if invite.get("status") == "waiting":
+                invite.pop("trade_number", None)
         logging.info("Savdo holati diskdan yuklandi: %s ta savdo", len(savdo_ma_lumotlari))
     except Exception as e:
         logging.error("SAVDO HOLATINI YUKLASH XATOSI: %s", e)
@@ -283,7 +284,8 @@ def remember_group(chat: types.Chat):
     if chat.type not in ("group", "supergroup") or chat.id not in allowed_groups:
         return
     key = str(chat.id)
-    info = {"title": chat.title or str(chat.id), "username": chat.username}
+    info = dict(known_groups.get(key, {}))
+    info.update(title=chat.title or str(chat.id), username=chat.username)
     if known_groups.get(key) != info:
         known_groups[key] = info
         save_state()
@@ -577,7 +579,7 @@ async def activate_trade(message: types.Message, deal_key: tuple[int, int], edit
         await bot.send_message(chat_id, "⚠️ Savdo boshlanmadi. Bot huquqlarini tekshiring; admin /cancel orqali savdoni bekor qilishi mumkin.")
         return
     text = (
-        f"✨ <b>SAVDO #{trade_number} 🟢 TO‘LOVDA</b>\n\n"
+        f"✨ <b>SAVDO #{trade_number} 🔵 TASDIQLASHDA</b>\n\n"
         "➖➖➖➖➖➖➖➖➖➖➖➖\n\n"
         f"🧑‍💼 Sotuvchi: {await get_user_info(deal['sotuvchi_id'])}\n"
         f"🛒 Oluvchi: {await get_user_info(deal['oluvchi_id'])}\n"
@@ -802,6 +804,7 @@ async def create_trade(
         previous_invite = dict(trade_invites[invite_token])
         trade_invites[invite_token].update(
             status="joined", joined_by=buyer_id if seller_id == actor_id else seller_id,
+            trade_number=trade_number,
         )
     savdo_ma_lumotlari[deal_key] = deal
     if not save_state():
@@ -841,26 +844,53 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
     link = f"https://t.me/{username}?start=join_{token}"
     share_url = "https://t.me/share/url?" + urlencode({"url": link, "text": "Savdoga qo‘shiling"})
     title = known_groups.get(str(invite["chat_id"]), {}).get("title") or str(invite["chat_id"])
+    group_url = await get_trade_group_url(invite["chat_id"])
+    group_label = html.escape(title)
+    if group_url:
+        group_label = f'<a href="{html.escape(group_url, quote=True)}">{group_label}</a>'
     fee = invite.get("service_fee")
     if fee is None:
         fee = calculate_service_fee(invite["price"])
     await message.answer(
-        f"🔗 <b>SAVDO #{invite['trade_number']} · SHERIK KUTILMOQDA</b>\n\n"
-        f"👥 Guruh: {html.escape(title)}\n"
+        "🔗 <b>SHERIK KUTILMOQDA</b>\n\n"
+        f"👥 Savdo guruhi: {group_label}\n"
         f"Sizning rolingiz: {'Sotuvchi' if invite['creator_role'] == 'seller' else 'Oluvchi'}\n"
         f"💵 Narx: {format_amount(invite['price'])} so‘m\n"
         f"💼 Xizmat haqi: {format_amount(fee)} so‘m\n"
         f"💳 Jami: {format_amount(invite['price'] + fee)} so‘m\n\n"
-        f"Sherigingizga shu havolani yuboring:\n{link}\n\n"
+        "\n"
         "Havola 30 daqiqa amal qiladi. Havolani birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi. "
-        "Uni faqat savdodagi sherigingizga yuboring.\n\n"
-        f'<a href="{html.escape(share_url, quote=True)}">📤 Sherikka yuborish</a>',
-        reply_markup=home_keyboard(user_id),
+        "Uni faqat savdodagi sherigingizga yuboring.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url),
+        ]]),
+        disable_web_page_preview=True,
     )
 
 
+async def get_trade_group_url(chat_id: int) -> str | None:
+    info = known_groups.get(str(chat_id), {})
+    if info.get("username"):
+        return f"https://t.me/{info['username']}"
+    if info.get("invite_link"):
+        return info["invite_link"]
+    try:
+        chat = await bot.get_chat(chat_id)
+        url = f"https://t.me/{chat.username}" if chat.username else getattr(chat, "invite_link", None)
+        if not url:
+            created = await bot.create_chat_invite_link(chat_id, name="Savdo bot")
+            url = created.invite_link
+        updated = dict(info)
+        updated.update(title=chat.title or str(chat_id), username=chat.username, invite_link=url)
+        known_groups[str(chat_id)] = updated
+        save_state()
+        return url
+    except Exception as exc:
+        logging.warning("Savdo guruhi havolasini olish imkoni bo‘lmadi (chat=%s): %s", chat_id, exc)
+        return None
+
+
 async def create_invite(message: types.Message, draft: dict):
-    global next_trade_number
     user_id = message.from_user.id
     chat_id = draft["chat_id"]
     if chat_id not in allowed_groups or chat_id in blocked_groups:
@@ -885,12 +915,11 @@ async def create_invite(message: types.Message, draft: dict):
         token = secrets.token_urlsafe(18)
     now = time.time()
     trade_invites[token] = {
-        "trade_number": next_trade_number, "chat_id": chat_id, "created_by": user_id,
+        "chat_id": chat_id, "created_by": user_id,
         "creator_role": draft["creator_role"], "price": draft["price"],
         "service_fee": service_fee,
         "created_at": now, "expires_at": now + INVITE_TTL_SECONDS, "status": "waiting",
     }
-    next_trade_number += 1
     if not save_state():
         trade_invites.pop(token, None)
         raise ValueError("Taklif havolasini saqlab bo‘lmadi. Qayta urinib ko‘ring.")
@@ -934,9 +963,9 @@ async def join_trade_invite(message: types.Message, user: types.User, token: str
             seller_id = invite["created_by"] if invite["creator_role"] == "seller" else user.id
             buyer_id = user.id if invite["creator_role"] == "seller" else invite["created_by"]
             try:
-                await create_trade(
+                key = await create_trade(
                     message, chat_id, seller_id, buyer_id, invite["price"],
-                    created_by=invite["created_by"], trade_number=invite["trade_number"], invite_token=token,
+                    created_by=invite["created_by"], invite_token=token,
                     service_fee=invite.get("service_fee"),
                 )
             except ValueError as exc:
@@ -944,7 +973,6 @@ async def join_trade_invite(message: types.Message, user: types.User, token: str
             except Exception:
                 logging.exception("Taklif orqali savdo ochishda xato")
                 return await message.answer("Savdoni ochishda xato yuz berdi. Holatni admin bilan tekshiring; havolani qayta ochishingiz mumkin.", reply_markup=home_keyboard(user.id))
-        key = (chat_id, invite["trade_number"])
         deal = savdo_ma_lumotlari[key]
         text = f"✅ SAVDO #{key[1]} ga qo‘shildingiz."
         if deal["status"] == "Adminlikda xatolik":

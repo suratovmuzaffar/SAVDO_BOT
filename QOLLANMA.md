@@ -19,8 +19,10 @@
 2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
 3. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi. Sherikning username yoki IDsi so‘ralmaydi.
 4. Summa so‘raladigan xabarda `.env`dagi `SERVICE_FEE_PERCENT` bo‘yicha xizmat haqi foizi va u narx ustiga qo‘shilishi oldindan ko‘rsatiladi. Jami to‘lovni oluvchi to‘laydi.
-5. Summani bir marta yuboring. Alohida tekshirish bloki yoki tasdiqlash tugmasi chiqmaydi: bot darhol savdo raqami, narx, xizmat haqi, jami summa va `https://t.me/BOT_USERNAME?start=join_...` ko‘rinishidagi taklif havolasini beradi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
-6. Havolani nusxa olib yoki `📤 Sherikka yuborish` tugmasi orqali sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi va tanlangan guruhda savdo ochiladi.
+5. Summani bir marta yuboring. Bot narx, xizmat haqi, jami summa va `📤 Sherikka yuborish` tugmasi bor kartani chiqaradi. Taklif havolasi xabar matnida ko‘rsatilmaydi va bu bosqichda savdo raqami berilmaydi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
+6. `📤 Sherikka yuborish` tugmasi orqali taklifni sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi; shunda savdo raqami ajratilib, tanlangan guruhda savdo boshlanadi. Bekor qilingan yoki muddati o‘tgan yangi takliflar savdo raqamini band qilmaydi.
+
+Taklif kartasida guruh nomi bosiladigan havola sifatida chiqadi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak. Havolani olish imkoni bo‘lmasa, guruh nomi oddiy matn sifatida qoladi.
 
 Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
 

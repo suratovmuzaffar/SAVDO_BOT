@@ -11,6 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from aiogram.client.session.base import BaseSession
 from aiogram.types import (
@@ -26,7 +27,7 @@ class TelegramSession(BaseSession):
         self.promotion_rights = True
         self.member_roles = {}
         self.no_promotion_users = set()
-        self.group = Chat(id=-1001234567890, type="supergroup", title="Sinov guruhi")
+        self.group = Chat(id=-1001234567890, type="supergroup", title="Sinov guruhi", username="savdo_test_group")
 
     async def close(self):
         pass
@@ -49,6 +50,8 @@ class TelegramSession(BaseSession):
                 can_promote_members=self.promotion_rights and method.user_id not in self.no_promotion_users,
                 user=User(id=method.user_id, is_bot=False, first_name=f"User {method.user_id}"),
             )
+        if name == "CreateChatInviteLink":
+            return SimpleNamespace(invite_link="https://t.me/+test_created_invite")
         if name == "SendMessage":
             return Message(
                 message_id=len(self.calls), date=datetime.now(timezone.utc),
@@ -335,7 +338,9 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("payment_message_id", deal)
         group_replies = [m for m in self.replies() if m.chat_id == self.session.group.id]
         self.assertTrue(all(m.reply_markup is None for m in group_replies))
-        self.assertFalse(any("TASDIQLASHDA" in m.text or "Roziman" in m.text for m in group_replies))
+        self.assertIn("🔵 TASDIQLASHDA", group_replies[0].text)
+        self.assertIn("🟢 TO‘LOVDA", group_replies[1].text)
+        self.assertFalse(any("Roziman" in m.text for m in group_replies))
         self.assertIn("tg://user?id=11", group_replies[0].text)
         self.assertIn("tg://user?id=22", group_replies[0].text)
         titles = [m.custom_title for m in self.session.calls if m.__class__.__name__ == "SetChatAdministratorCustomTitle"]
@@ -350,7 +355,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(key, self.app.pending_deals)
         self.assertEqual(len(self.promotions()), 2)
         self.assertTrue(all(m.reply_markup is None for m in self.replies()))
-        self.assertFalse(any("TASDIQLASHDA" in m.text for m in self.replies()))
+        self.assertTrue(any("🔵 TASDIQLASHDA" in m.text for m in self.replies()))
         saved = json.loads(self.app.state_path.read_text(encoding="utf-8"))["deals"][0]
         self.assertEqual(saved["status"], self.app.STATUS_PAYING)
         self.assertFalse(saved["requires_consent"])
@@ -472,7 +477,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         group_posts = [m for m in self.replies() if m.chat_id < 0]
         self.assertEqual(len(group_posts), 2)
         self.assertEqual(group_posts[0].chat_id, other)
-        self.assertIn("TO‘LOVDA", group_posts[0].text)
+        self.assertIn("🔵 TASDIQLASHDA", group_posts[0].text)
         self.assertTrue(all(m.reply_markup is None for m in group_posts))
 
     async def test_blocked_group_not_offered_in_private_picker(self):
@@ -524,7 +529,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             keyboard = getattr(method.reply_markup, "keyboard", [])
             self.assertFalse(any(button.text == "✅ Savdoni boshlash" for row in keyboard for button in row))
 
-    async def test_private_admin_wizard_bypasses_consent_and_keeps_both_home_buttons(self):
+    async def test_private_admin_wizard_bypasses_consent_and_shows_share_button(self):
         self.setup_trade_group()
         self.session.member_roles[1] = "member"
         await self.open_private_trade(user_id=1)
@@ -533,9 +538,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deal["status"], self.app.STATUS_PAYING)
         self.assertTrue(all(m.reply_markup is None for m in self.replies() if m.chat_id < 0))
         creator_reply = [method for method in self.replies() if method.chat_id == 1][-1]
-        buttons = [row[0].text for row in creator_reply.reply_markup.keyboard]
-        self.assertIn(self.app.TRADE_START, buttons)
-        self.assertIn(self.app.ADMIN_SETTINGS, buttons)
+        self.assertEqual(creator_reply.reply_markup.inline_keyboard[0][0].text, "📤 Sherikka yuborish")
 
     async def test_ordinary_group_command_no_longer_creates_trade(self):
         self.setup_trade_group()
@@ -599,11 +602,18 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(token), 24)
         invite = self.app.trade_invites[token]
         self.assertEqual(invite["status"], "waiting")
-        self.assertEqual(invite["trade_number"], 1)
+        self.assertNotIn("trade_number", invite)
+        self.assertEqual(self.app.next_trade_number, 1)
         self.assertNotIn("partner_id", invite)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
-        self.assertTrue(any(f"https://t.me/test_bot?start=join_{token}" in m.text for m in self.replies()))
+        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+        self.assertNotIn(token, card.text)
+        self.assertNotIn("SAVDO #", card.text)
+        self.assertNotIn("Sherigingizga shu havolani yuboring", card.text)
+        button = card.reply_markup.inline_keyboard[0][0]
+        self.assertEqual(button.text, "📤 Sherikka yuborish")
+        self.assertEqual(parse_qs(urlparse(button.url).query)["url"], [f"https://t.me/test_bot?start=join_{token}"])
         self.assertIn(token, json.loads(self.app.state_path.read_text(encoding="utf-8"))["trade_invites"])
 
     async def test_invite_join_is_one_time_and_parallel_partners_cannot_replace_each_other(self):
@@ -694,7 +704,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertEqual(self.app.trade_invites[token]["status"], "waiting")
 
-    async def test_one_waiting_invite_per_creator_and_distinct_trade_numbers(self):
+    async def test_cancelled_invites_do_not_reserve_trade_numbers(self):
         self.setup_trade_group()
         token = await self.make_invite()
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
@@ -702,7 +712,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
         new_token = await self.make_invite()
         self.assertNotEqual(token, new_token)
-        self.assertEqual(self.app.trade_invites[new_token]["trade_number"], 2)
+        self.assertNotIn("trade_number", self.app.trade_invites[new_token])
+        self.assertEqual(self.app.next_trade_number, 1)
 
     async def test_invalid_and_missing_tokens_do_not_create_trades(self):
         self.setup_trade_group()
@@ -757,7 +768,9 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
                 await self.send(value, chat_id=11, user_id=11)
                 token, invite = self.app.active_invite(11)
                 self.assertEqual(invite["price"], 100000)
-                self.assertTrue(any("100 000 so‘m" in m.text and token in m.text for m in self.replies()))
+                card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+                self.assertIn("100 000 so‘m", card.text)
+                self.assertIn(token, card.reply_markup.inline_keyboard[0][0].url)
                 self.assertNotIn(11, self.app.trade_drafts)
                 await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
 
@@ -789,6 +802,46 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.app.trade_invites, {})
         await self.send("100 000", chat_id=11, user_id=11)
         self.assertEqual(self.app.active_invite(11)[1]["price"], 100000)
+
+    async def test_public_group_title_is_clickable_in_invite_card(self):
+        self.setup_trade_group()
+        await self.make_invite()
+        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+        self.assertIn('href="https://t.me/savdo_test_group"', card.text)
+        self.assertTrue(card.disable_web_page_preview)
+
+    async def test_private_group_uses_its_invite_link(self):
+        self.setup_trade_group()
+        self.session.group = self.session.group.model_copy(update={
+            "username": None, "invite_link": "https://t.me/+existing_group_invite",
+        })
+        await self.make_invite()
+        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+        self.assertIn('href="https://t.me/+existing_group_invite"', card.text)
+
+    async def test_private_group_link_is_created_and_cached_if_missing(self):
+        self.setup_trade_group()
+        self.session.group = self.session.group.model_copy(update={"username": None})
+        await self.make_invite()
+        card = [m for m in self.replies() if "SHERIK KUTILMOQDA" in m.text][-1]
+        self.assertIn('href="https://t.me/+test_created_invite"', card.text)
+        await self.send(self.app.INVITE_VIEW, chat_id=11, user_id=11)
+        calls = [m for m in self.session.calls if m.__class__.__name__ == "CreateChatInviteLink"]
+        self.assertEqual(len(calls), 1)
+
+    async def test_trade_numbers_are_assigned_by_join_order_not_invite_order(self):
+        self.setup_trade_group()
+        self.session.member_roles[44] = "member"
+        first_token = await self.make_invite(user_id=11)
+        second_token = await self.make_invite(user_id=33)
+        self.assertEqual(self.app.next_trade_number, 1)
+        self.app.trade_invites.clear()
+        self.app.load_state()
+        self.assertEqual(self.app.next_trade_number, 1)
+        await self.send(f"/start join_{second_token}", chat_id=22, user_id=22)
+        await self.send(f"/start join_{first_token}", chat_id=44, user_id=44)
+        self.assertEqual(self.app.trade_invites[second_token]["trade_number"], 1)
+        self.assertEqual(self.app.trade_invites[first_token]["trade_number"], 2)
 
 
 if __name__ == "__main__":
