@@ -125,7 +125,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(keyboard, ReplyKeyboardMarkup)
         self.assertTrue(keyboard.is_persistent)
         self.assertEqual([row[0].text for row in keyboard.keyboard], [
-            self.app.TRADE_START, self.app.ADMIN_TRADE_START, self.app.ADMIN_SETTINGS,
+            self.app.TRADE_START, self.app.ADMIN_SETTINGS,
         ])
 
     async def test_non_admin_cannot_open_menu_or_add_group(self):
@@ -310,18 +310,24 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             await self.send(f"/start join_{token}", chat_id=partner_id, user_id=partner_id)
 
     async def make_invite(self, user_id=11, role=None):
+        # Persisted invitations from the previous release must remain joinable.
         await self.send(self.app.TRADE_START, chat_id=user_id, user_id=user_id)
         if user_id not in self.app.trade_drafts:
             return
-        await self.send(role or self.app.TRADE_SELLER, chat_id=user_id, user_id=user_id)
         await self.send("100000", chat_id=user_id, user_id=user_id)
         existing = self.app.active_invite(user_id)
+        if existing:
+            existing[1].update(mode="normal", creator_role="buyer" if role == self.app.TRADE_BUYER else "seller")
+            self.app.save_state()
         return existing[0] if existing else None
 
     async def make_admin_invite(self, user_id=1):
         await self.send(self.app.ADMIN_TRADE_START, chat_id=user_id, user_id=user_id)
         await self.send("100000", chat_id=user_id, user_id=user_id)
         existing = self.app.active_invite(user_id)
+        if existing:
+            existing[1].update(mode="admin", role_tokens={"buyer": self.app.new_invite_token(), "seller": self.app.new_invite_token()})
+            self.app.save_state()
         return existing[0] if existing else None
 
     async def consent(self, user_id, trade_number=1):
@@ -477,7 +483,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_group_wizard_skips_group_picker(self):
         self.setup_trade_group()
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
-        self.assertEqual(self.app.trade_drafts[11]["step"], "role")
+        self.assertEqual(self.app.trade_drafts[11]["step"], "price")
         self.assertEqual(self.app.trade_drafts[11]["chat_id"], self.session.group.id)
         self.assertIn("taklif havolasi", self.replies()[-1].text)
 
@@ -491,10 +497,13 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         labels = [button.text for row in self.replies()[-1].reply_markup.keyboard for button in row]
         self.assertIn(self.app.group_button_text(other), labels)
         await self.send(self.app.group_button_text(other), chat_id=11, user_id=11)
-        for text in (self.app.TRADE_BUYER, "100.000"):
+        for text in ("100.000",):
             await self.send(text, chat_id=11, user_id=11)
         token = self.app.active_invite(11)[0]
+        await self.send(f"/start join_{token}", chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_BUYER, chat_id=11, user_id=11)
         await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        await self.send(self.app.TRADE_SELLER, chat_id=22, user_id=22)
         deal = self.app.savdo_ma_lumotlari[(other, 1)]
         self.assertEqual((deal["sotuvchi_id"], deal["oluvchi_id"]), (22, 11))
         group_posts = [m for m in self.replies() if m.chat_id < 0]
@@ -508,7 +517,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.app.allowed_groups.add(-1008888888888)
         self.app.blocked_groups.add(-1008888888888)
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
-        self.assertEqual(self.app.trade_drafts[11]["step"], "role")
+        self.assertEqual(self.app.trade_drafts[11]["step"], "price")
         self.assertEqual(self.app.trade_drafts[11]["chat_id"], self.session.group.id)
 
     async def test_empty_allowlist_returns_home_without_draft(self):
@@ -516,12 +525,11 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(11, self.app.trade_drafts)
         self.assertIn("ochiq guruh yo‘q", self.replies()[-1].text)
 
-    async def test_wizard_back_returns_to_role_and_cancel_leaves_group_untouched(self):
+    async def test_wizard_back_returns_home_and_cancel_leaves_group_untouched(self):
         self.setup_trade_group()
         for text in (self.app.TRADE_START, self.app.TRADE_SELLER, self.app.ADMIN_BACK):
             await self.send(text, chat_id=11, user_id=11)
-        self.assertEqual(self.app.trade_drafts[11]["step"], "role")
-        self.assertNotIn("partner_id", self.app.trade_drafts[11])
+        self.assertNotIn(11, self.app.trade_drafts)
         await self.send(self.app.TRADE_CANCEL, chat_id=11, user_id=11)
         self.assertNotIn(11, self.app.trade_drafts)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
@@ -529,7 +537,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_price_stays_in_price_step_without_posting(self):
         self.setup_trade_group()
-        for text in (self.app.TRADE_START, "22", self.app.TRADE_SELLER, "0", "noto‘g‘ri"):
+        for text in (self.app.TRADE_START, self.app.TRADE_SELLER, "0", "noto‘g‘ri"):
             await self.send(text, chat_id=11, user_id=11)
         self.assertEqual(self.app.trade_drafts[11]["step"], "price")
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
@@ -602,7 +610,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.TRADE_START, chat_id=22, user_id=22)
         await self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11)
         self.assertEqual(self.app.trade_drafts[11]["step"], "price")
-        self.assertEqual(self.app.trade_drafts[22]["step"], "role")
+        self.assertEqual(self.app.trade_drafts[22]["step"], "price")
         await self.send("/start", chat_id=11, user_id=11)
         self.assertNotIn(11, self.app.trade_drafts)
         self.assertIn(22, self.app.trade_drafts)
@@ -631,24 +639,22 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertFalse(any(m.chat_id < 0 for m in self.replies()))
         card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
-        self.assertNotIn(token, card.text)
+        self.assertIn(token, card.text)
         self.assertIn("SAVDO #1", card.text)
-        self.assertNotIn("Sherigingizga shu havolani yuboring", card.text)
+        self.assertNotIn("Rolingiz", card.text)
         button = card.reply_markup.inline_keyboard[0][0]
         self.assertEqual(button.text, "📤 Sherikka yuborish")
         shared_text = parse_qs(urlparse(button.url).query)["text"][0]
         self.assertTrue(shared_text.startswith("✨ SAVDO #1 ⚪️ CHAQIRUVDA"))
-        self.assertIn("🥋 Rolingiz: 🛒 Oluvchi", shared_text)
-        self.assertIn("🥋 Rolingiz: 🧑‍💼 Sotuvchi", card.text)
-        self.assertIn("Havolani savdo sherigingizga yuboring", card.text)
-        self.assertNotIn("Havolani savdo sherigingizga yuboring", shared_text)
-        self.assertIn("Havolani bosing va savdoga qo‘shiling.", shared_text)
+        self.assertNotIn("Rolingiz", shared_text)
+        self.assertIn("Havolani savdo uchun foydalanuvchilarga yuboring.", card.text)
+        self.assertIn("Havolani savdo uchun foydalanuvchilarga yuboring.", shared_text)
         self.assertIn("💳 To‘lanishi kerak: 110 000 so‘m", shared_text)
         self.assertIn("👥 Savdo guruh:", card.text)
         self.assertIn("👥 Savdo guruh:", shared_text)
         self.assertIn("https://t.me/savdo_test_group", shared_text)
         self.assertEqual(len(card.reply_markup.inline_keyboard), 1)
-        self.assertTrue(shared_text.endswith(f"Havola: https://t.me/test_bot?start=join_{token}"))
+        self.assertTrue(shared_text.endswith(f"https://t.me/test_bot?start=join_{token}"))
         self.assertIn(token, json.loads(self.app.state_path.read_text(encoding="utf-8"))["trade_invites"])
 
     async def test_invite_join_is_one_time_and_parallel_partners_cannot_replace_each_other(self):
@@ -821,7 +827,6 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         self.app.SERVICE_FEE_PERCENT = Decimal("12.5")
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
-        await self.send(self.app.TRADE_BUYER, chat_id=11, user_id=11)
         warning = self.replies()[-1].text
         self.assertIn("12.5%", warning)
         self.assertIn("Minimal xizmat haqi", warning)
@@ -846,7 +851,10 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token, invite = self.app.active_invite(11)
         self.assertEqual(invite["service_fee"], 10000)
         self.app.SERVICE_FEE_MIN = 25000
+        await self.send(f"/start join_{token}", chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_BUYER, chat_id=11, user_id=11)
         await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        await self.send(self.app.TRADE_SELLER, chat_id=22, user_id=22)
         deal = self.app.savdo_ma_lumotlari[(self.session.group.id, invite["trade_number"])]
         self.assertEqual(deal["service_fee"], 10000)
         self.assertEqual(deal["total"], 60000)
@@ -932,26 +940,121 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.trade_invites[first]["trade_number"], 51)
         self.assertEqual(self.app.next_trade_number, 52)
 
-    async def test_admin_mode_skips_role_and_creates_two_distinct_share_links(self):
+    async def make_open_invite(self, creator=11):
+        await self.send(self.app.TRADE_START, chat_id=creator, user_id=creator)
+        self.assertEqual(self.app.trade_drafts[creator]["step"], "price")
+        await self.send("50000", chat_id=creator, user_id=creator)
+        return self.app.active_invite(creator)[0]
+
+    async def select_open_role(self, token, user_id, role):
+        await self.send(f"/start join_{token}", chat_id=user_id, user_id=user_id)
+        await self.send(self.app.TRADE_BUYER if role == "buyer" else self.app.TRADE_SELLER, chat_id=user_id, user_id=user_id)
+
+    async def test_shared_link_defers_claim_and_shows_only_available_reply_roles(self):
         self.setup_trade_group()
-        await self.send(self.app.ADMIN_TRADE_START)
+        token = await self.make_open_invite()
+        invite = self.app.trade_invites[token]
+        card = self.replies()[-1]
+        self.assertIn("✨ SAVDO #1 ⚪️ CHAQIRUVDA", card.text)
+        self.assertNotIn("Rolingiz", card.text)
+        self.assertTrue(card.text.endswith(f"https://t.me/test_bot?start=join_{token}"))
+        self.assertEqual(len(card.reply_markup.inline_keyboard), 1)
+        await self.send(f"/start join_{token}", chat_id=11, user_id=11)
+        self.assertIsInstance(self.replies()[-1].reply_markup, ReplyKeyboardMarkup)
+        labels = [b.text for row in self.replies()[-1].reply_markup.keyboard for b in row]
+        self.assertIn(self.app.TRADE_BUYER, labels)
+        self.assertIn(self.app.TRADE_SELLER, labels)
+        self.assertEqual(invite["participants"], {})
+        await self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11)
+        self.assertEqual(invite["participants"], {"seller": 11})
+        self.assertEqual(self.promotions(), [])
+        await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        labels = [b.text for row in self.replies()[-1].reply_markup.keyboard for b in row]
+        self.assertIn(self.app.TRADE_BUYER, labels)
+        self.assertNotIn(self.app.TRADE_SELLER, labels)
+        await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
+        self.assertEqual((deal["oluvchi_id"], deal["sotuvchi_id"]), (22, 11))
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertEqual(deal["total"], 60000)
+        self.assertEqual(len(self.promotions()), 2)
+
+    async def test_ordinary_creator_can_invite_two_other_people(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite(creator=33)
+        await self.select_open_role(token, 11, "buyer")
+        await self.select_open_role(token, 22, "seller")
+        deal = self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]
+        self.assertEqual(deal["created_by"], 33)
+        self.assertEqual(deal["status"], self.app.STATUS_PAYING)
+        self.assertNotIn(33, [m.user_id for m in self.promotions()])
+
+    async def test_stale_role_keyboards_cannot_replace_or_double_claim(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite()
+        for user_id in (11, 22):
+            await self.send(f"/start join_{token}", chat_id=user_id, user_id=user_id)
+        await asyncio.gather(
+            self.send(self.app.TRADE_SELLER, chat_id=11, user_id=11),
+            self.send(self.app.TRADE_SELLER, chat_id=22, user_id=22),
+        )
+        invite = self.app.trade_invites[token]
+        self.assertEqual(len(invite["participants"]), 1)
+        seller = invite["participants"]["seller"]
+        other = 22 if seller == 11 else 11
+        await self.select_open_role(token, seller, "buyer")
+        self.assertEqual(len(invite["participants"]), 1)
+        await self.send(self.app.TRADE_BUYER, chat_id=other, user_id=other)
+        self.assertEqual(invite["participants"], {"seller": seller, "buyer": other})
+        self.assertEqual(len(self.promotions()), 2)
+
+    async def test_open_invite_roles_persist_and_expired_role_clicks_fail(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite()
+        await self.select_open_role(token, 11, "seller")
+        self.app.trade_invites.clear()
+        self.app.load_state()
+        self.assertEqual(self.app.trade_invites[token]["participants"], {"seller": 11})
+        await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        self.app.trade_invites[token]["expires_at"] = 0
+        await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        self.assertNotIn(22, self.app.invite_role_choices)
+
+    async def test_open_role_save_failure_can_be_retried_and_nonmembers_cannot_claim(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite()
+        await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        with patch.object(self.app, "save_state", return_value=False):
+            await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        self.assertEqual(self.app.trade_invites[token]["participants"], {})
+        self.session.member_roles[22] = "left"
+        await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        self.assertEqual(self.app.trade_invites[token]["participants"], {})
+        self.session.member_roles[22] = "member"
+        await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        self.assertEqual(self.app.trade_invites[token]["participants"], {"buyer": 22})
+
+    async def test_admin_uses_same_creation_flow_and_single_shared_link(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START)
         self.assertEqual(self.app.trade_drafts[1]["step"], "price")
-        self.assertEqual(self.app.trade_drafts[1]["mode"], "admin")
+        self.assertEqual(self.app.trade_drafts[1]["mode"], "open")
         await self.send("100 000")
         root, invite = self.app.active_invite(1)
-        self.assertEqual(invite["mode"], "admin")
+        self.assertEqual(invite["mode"], "open")
         self.assertIsNone(invite["creator_role"])
         self.assertEqual(invite["participants"], {})
-        self.assertNotEqual(invite["role_tokens"]["buyer"], invite["role_tokens"]["seller"])
+        self.assertNotIn("role_tokens", invite)
         card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
         buttons = [row[0] for row in card.reply_markup.inline_keyboard]
-        self.assertEqual([b.text for b in buttons], ["🛒 Oluvchiga yuborish", "🧑‍💼 Sotuvchiga yuborish"])
-        for button, role, role_text in zip(buttons, ("buyer", "seller"), ("🛒 Oluvchi", "🧑‍💼 Sotuvchi")):
+        self.assertEqual([b.text for b in buttons], ["📤 Sherikka yuborish"])
+        for button in buttons:
             text = parse_qs(urlparse(button.url).query)["text"][0]
             self.assertTrue(text.startswith("✨ SAVDO #1 ⚪️ CHAQIRUVDA"))
-            self.assertIn(f"🥋 Rolingiz: {role_text}", text)
-            self.assertTrue(text.endswith("join_" + invite["role_tokens"][role]))
-        self.assertNotIn(root, card.text)
+            self.assertNotIn("Rolingiz", text)
+            self.assertTrue(text.endswith("join_" + root))
+        self.assertIn(root, card.text)
         self.assertEqual(self.app.next_trade_number, 2)
 
     async def test_ordinary_user_cannot_use_admin_mode_or_gain_admin_access(self):
@@ -1051,7 +1154,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.trade_drafts[1]["chat_id"], other)
         await self.send(self.app.ADMIN_BACK)
         self.assertEqual(self.app.trade_drafts[1]["step"], "group")
-        self.assertEqual(self.app.trade_drafts[1]["mode"], "admin")
+        self.assertEqual(self.app.trade_drafts[1]["mode"], "open")
 
 
 

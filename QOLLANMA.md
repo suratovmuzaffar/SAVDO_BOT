@@ -11,22 +11,22 @@
 - `/tushdi [ID]` yoki qatnashchi/chek/savdo xabariga reply qilib `/tushdi` — faqat to‘lov bosqichida ishlaydi va savdoni `SAVDODA` bosqichiga o‘tkazadi.
 - `ID` savdo raqami yoki qatnashchining Telegram IDsi bo‘lishi mumkin. Bir xil son ikkala ma’noga mos kelsa, savdo raqami ustun. `#RAQAM` faqat savdo raqamini bildiradi. Guruhda bitta mos faol savdo bo‘lsa IDni yozmaslik ham mumkin; bir nechta mos savdo bo‘lsa bot aniqlik so‘raydi.
 - `/tushdi`dan keyin `/tushmadi` ishlamaydi. Xatoli savdoda adminlikni olishni qayta urinish uchun `/tugatish ID` ishlatiladi. Inglizcha boshqaruv aliaslari ham shu cheklovlarga bo‘ysunadi.
-- Shaxsiy chatdagi `/boshlash` oddiy foydalanuvchiga `🛍 Savdo boshlash` tugmasini chiqaradi. `.env`dagi `ADMINS` uchun qo‘shimcha `🛍 Savdo boshlash (Admin)` va `⚙️ Admin sozlamalari` tugmalari bor.
+- Shaxsiy chatda admin va oddiy foydalanuvchi uchun bitta `🛍 Savdo boshlash` tugmasi bor. `.env`dagi `ADMINS` uchun qo‘shimcha `⚙️ Admin sozlamalari` ko‘rsatiladi.
 
 ## Shaxsiy chatda savdo ochish
 
 1. `🛍 Savdo boshlash` tugmasini bosing.
 2. Savdoga ochiq ruxsatli guruh bitta bo‘lsa u avtomatik tanlanadi; ikki yoki undan ko‘p bo‘lsa guruhni tanlang. Bloklangan va ruxsat berilmagan guruhlar ko‘rsatilmaydi.
-3. `Men sotuvchiman` yoki `Men oluvchiman` tugmasidan o‘z rolingizni tanlang. Sherigingizga ikkinchi rol beriladi. Sherikning username yoki IDsi so‘ralmaydi.
-4. Summa so‘raladigan xabarda `.env`dagi `SERVICE_FEE_PERCENT` bo‘yicha xizmat haqi foizi va u narx ustiga qo‘shilishi oldindan ko‘rsatiladi. Jami to‘lovni oluvchi to‘laydi.
-5. Summani bir marta yuboring. Bot narx, xizmat haqi, jami summa va `📤 Sherikka yuborish` tugmasi bor kartani chiqaradi. Shu paytda yagona savdo raqami ajratiladi: `✨ SAVDO #1 ⚪️ CHAQIRUVDA`. Taklif havolasi yaratuvchining xabar matnida ko‘rsatilmaydi. Noto‘g‘ri summa kiritilsa, shu bosqichda qayta kiritish mumkin.
-6. `📤 Sherikka yuborish` tugmasi orqali taklifni sherigingizga yuboring. U havolani ochib botdagi Start tugmasini bosgach savdoga qo‘shiladi; tanlangan guruhda savdo taklifdagi raqam bilan boshlanadi. Raqam barcha chaqiruv shablonlarida bir xil. Bekor qilingan yoki muddati o‘tgan takliflarning raqamlari qayta ishlatilmaydi; hisoblagich restartdan keyin ham davom etadi.
+3. Faqat summa kiritiladi. Xizmat haqi foizi, minimal xizmat haqi va jami to‘lovni oluvchi to‘lashi oldindan ko‘rsatiladi. Rol, sherikning username yoki IDsi so‘ralmaydi.
+4. Taklif yaratiladi va asosiy menyu qaytadi. `✨ SAVDO #1 ⚪️ CHAQIRUVDA` kartasida narx, xizmat haqi, jami, havolali guruh nomi, muddat va pastida bitta umumiy savdo havolasi ko‘rsatiladi. Uning ostida `📤 Sherikka yuborish` tugmasi bor. Ulashiladigan matn ham aynan shu shablonda, rol qatorisiz chiqadi.
+5. Havolani ochgan har bir odamga pastki reply menyuda `🛒 Men oluvchiman` va `🧑‍💼 Men sotuvchiman` chiqadi. Havolani shunchaki ochish rolni band qilmaydi. Birinchi qatnashchi rol tugmasini bosgach tanlovi saqlanadi; keyingi odamga faqat bo‘sh rol ko‘rsatiladi. Eski menyudan band rol bosilsa ham rol almashtirilmaydi.
+6. Ikkala qatnashchi rolini tanlagach guruhda savdo boshlanadi. Taklifdagi raqam saqlanadi. Bekor qilingan yoki muddati o‘tgan takliflarning raqamlari qayta ishlatilmaydi; hisoblagich restartdan keyin ham davom etadi.
 
-Taklif kartasi `✨ SAVDO ⚪️ CHAQIRUVDA` shablonida chiqadi: rol, narx, xizmat haqi, jami to‘lov va 30 daqiqalik muddat ko‘rsatiladi. Sizga ko‘rsatilgan xabarda taklif havolasi bo‘lmaydi; `📤 Sherikka yuborish` tugmasi sherigingizga shu shablon va oxirida `🔗 Havola: ...` matnini tayyorlaydi. Rol har bir qatnashchiga mos ko‘rsatiladi.
+Yaratuvchi avtomatik qatnashchi bo‘lmaydi. O‘zi ham savdoda bo‘lsa havolani ochib rol tanlaydi; vositachi bo‘lsa bitta havolani ikki odamga yuboradi. Admin va oddiy foydalanuvchi uchun jarayon bir xil.
 
 Guruh taklif kartasining ichida `👥 Savdo guruh: ...` qatorida ko‘rsatiladi, alohida guruh tugmasi yo‘q. Shu qator sherikka yuboriladigan matnda ham bor. Bot kartasida guruh nomi havolali, Telegram ulashish matnida esa nom yonida guruh havolasi ko‘rsatiladi. Ochiq guruh uchun username ishlatiladi; yopiq guruh uchun botning mavjud taklif havolasi olinadi yoki yangi havola yaratiladi. Yopiq guruhda havola yaratish uchun botda a’zo taklif qilish huquqi bo‘lishi kerak.
 
-Taklif havolasi bir martalik va 30 daqiqa amal qiladi. Uni birinchi ochgan boshqa foydalanuvchi sherik bo‘ladi, shuning uchun havolani faqat kerakli sherigingizga yuboring. Havola egasining o‘zi ochishi havolani ishlatib qo‘ymaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan sherikka qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Boshqa odam ishlatgan, bekor qilingan yoki muddati o‘tgan havola bilan yangi qatnashchi qo‘shilmaydi.
+Taklif havolasi 30 daqiqa amal qiladi va ikkita turli qatnashchi uchun ishlaydi. Uni faqat kerakli savdo qatnashchilariga yuboring. Bitta odam ikki rolni ololmaydi. Ikkala qatnashchi ham guruhda bo‘lishi kerak; a’zo bo‘lmagan odamga qo‘shilish va qayta tekshirish ko‘rsatmasi chiqadi. Ikkala rol band bo‘lgan, bekor qilingan yoki muddati o‘tgan taklifga yangi qatnashchi qo‘shilmaydi.
 
 Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtinchalik adminlik beriladi. Sotuvchiga `SOTUVCHI #RAQAM`, oluvchiga `OLUVCHI #RAQAM` unvoni qo‘yiladi va savdo darhol to‘lov bosqichiga o‘tadi. Guruhdagi xabarda ikkala qatnashchining bosiladigan profil havolalari ko‘rsatiladi. Oddiy foydalanuvchi va admin yaratgan yangi savdolarda qo‘shimcha tasdiqlash bloki yoki `Roziman` tugmasi chiqmaydi. Pul tushganini admin `/tushdi` orqali alohida tasdiqlaydi.
 
@@ -34,15 +34,7 @@ Sherik kutilayotganda `🔗 Taklif havolam` bilan havolani qayta olish, `🗑 Ta
 
 Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/bekor` bilan shaklni bekor qilish mumkin. `/boshlash` shaklni tozalab bosh menyuga qaytaradi. Telegram taklif havolalari uchun `/start` ham saqlangan. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
 
-## Admin ikki qatnashchi uchun savdo ochishi
-
-1. `.env`dagi admin `🛍 Savdo boshlash (Admin)` tugmasini bosadi.
-2. Guruh bitta bo‘lsa avtomatik olinadi, bir nechta bo‘lsa tanlanadi.
-3. Faqat summa so‘raladi. Adminning sotuvchi yoki oluvchi ekanligi so‘ralmaydi; u ushbu savdoni tashkil qiladi.
-4. Chaqiruv kartasida `🛒 Oluvchiga yuborish` va `🧑‍💼 Sotuvchiga yuborish` tugmalari chiqadi. Har biri alohida rolga bog‘langan taklif havolasini yuboradi; yuboriladigan xabarda mos rol ko‘rsatiladi.
-5. Taklif yaratilganda savdo raqami ajratiladi; admin, oluvchi va sotuvchi uchun chaqiruv xabarlarida shu raqam ko‘rsatiladi. Birinchi qatnashchi qo‘shilganda ikkinchisi kutiladi. Ikkalasi o‘z havolasi bilan qo‘shilgach, savdo o‘sha raqamda boshlanadi va ikkala qatnashchiga vaqtinchalik adminlik beriladi. Tashkilotchi admin savdo qatnashchisi hisoblanmaydi.
-
-Bir odam ikkala rolni egallay olmaydi va band rolga boshqa odam qo‘shila olmaydi. Qatnashchilar guruhda bo‘lishi kerak. Ikkala havola 30 daqiqa amal qiladi; admin taklifni bekor qilsa ikkovi ham ishlamaydi. Qisman qo‘shilgan qatnashchi va havolalar restartdan keyin saqlanadi. Savdo hali boshlanmagan bo‘lsa, tashkilotchining `.env`dagi adminlik ruxsati olib tashlangach uning admin takliflariga yangi qatnashchi qo‘shilmaydi.
+Tanlangan rollar diskka saqlanadi. Restartdan keyin havolani qayta ochish orqali davom etish mumkin. Oldingi versiyada yaratilgan rolga bog‘langan takliflar uchun moslik saqlangan; yangi takliflar umumiy bitta havola bilan yaratiladi.
 
 ## Boshqaruv ruxsatlari
 
