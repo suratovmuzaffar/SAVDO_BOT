@@ -132,6 +132,8 @@ allowed_groups = set()
 blocked_groups = set()
 admin_waiting_group = set()
 admin_selected_group = {}
+admin_history_inputs = {}
+admin_history_reports = {}
 group_locks = {}
 private_locks = {}
 trade_drafts = {}
@@ -147,6 +149,7 @@ TRADE_BUYER = "🛒 Men oluvchiman"
 GROUP_REQUEST_ID = 1741
 ADMIN_SETTINGS = "⚙️ Admin sozlamalari"
 ADMIN_GROUPS = "👥 Ruxsat berilgan guruhlar"
+ADMIN_HISTORY = "📜 Savdolar tarixi"
 ADMIN_ADD_GROUP = "+ Guruh qo‘shish"
 ADMIN_BACK = "⬅️ Orqaga"
 ADMIN_REMOVE_GROUP = "🗑 Ruxsatni olib tashlash"
@@ -204,6 +207,8 @@ def load_state():
                 "oluvchi_id": int(item["oluvchi_id"]),
                 "status": status,
                 "created_at": float(item.get("created_at", 0)),
+                "ended_at": item.get("ended_at"),
+                "ended_by": item.get("ended_by"),
                 "message_id": item.get("message_id"),
                 "payment_message_id": item.get("payment_message_id"),
                 "price": item.get("price"),
@@ -257,6 +262,8 @@ def save_state():
                 "oluvchi_id": deal["oluvchi_id"],
                 "status": deal["status"],
                 "created_at": deal.get("created_at", 0),
+                "ended_at": deal.get("ended_at"),
+                "ended_by": deal.get("ended_by"),
                 "message_id": deal.get("message_id"),
                 "payment_message_id": deal.get("payment_message_id"),
                 "price": deal.get("price"),
@@ -658,6 +665,7 @@ async def timeout_cancel(chat_id: int, trade_number: int, wait_seconds: float = 
         if deal_key in pending_deals and deal and deal.get("status") == STATUS_PENDING:
             del pending_deals[deal_key]
             deal["status"] = "Bekor qilindi"
+            deal["ended_at"] = time.time()
             save_state()
             await bot.send_message(
                 chat_id,
@@ -1145,6 +1153,7 @@ async def join_open_invite(message: types.Message, user: types.User, token: str,
             invite_role_choices.pop(user.id, None)
             return await message.answer("✅ Rolingiz saqlangan. Ikkinchi qatnashchi kutilmoqda.", reply_markup=home_keyboard(user.id))
         trade_drafts.pop(user.id, None)
+        admin_history_inputs.pop(user.id, None)
         admin_waiting_group.discard(user.id)
         admin_selected_group.pop(user.id, None)
         invite_role_choices[user.id] = token
@@ -1326,6 +1335,7 @@ async def show_trade_step(message: types.Message, draft: dict):
 
 async def begin_private_trade(message: types.Message, admin_mode=False):
     user_id = message.from_user.id
+    admin_history_inputs.pop(user_id, None)
     if admin_mode and user_id not in ADMINS:
         return await message.answer("Bu bo‘lim faqat .env dagi bot adminlari uchun.")
     invite_role_choices.pop(user_id, None)
@@ -1346,6 +1356,8 @@ async def begin_private_trade(message: types.Message, admin_mode=False):
 
 
 async def cancel_private_trade(message: types.Message):
+    if message.from_user.id in admin_history_inputs:
+        return await admin_menu_message(message.model_copy(update={"text": ADMIN_SETTINGS}))
     if message.from_user.id in invite_role_choices:
         invite_role_choices.pop(message.from_user.id, None)
         return await message.answer("Asosiy menyu:", reply_markup=home_keyboard(message.from_user.id))
@@ -1381,7 +1393,7 @@ async def private_trade_message(message: types.Message):
         return await begin_private_trade(message, admin_mode=True)
     if text == TRADE_CANCEL:
         return await cancel_private_trade(message)
-    if text == ADMIN_SETTINGS and user_id in ADMINS:
+    if text in (ADMIN_SETTINGS, ADMIN_HISTORY) and user_id in ADMINS:
         trade_drafts.pop(user_id, None)
         return await admin_menu_message(message)
     draft = trade_drafts[user_id]
@@ -1430,6 +1442,7 @@ async def private_trade_message(message: types.Message):
 
 
 async def send_admin_groups(message: types.Message):
+    admin_history_inputs.pop(message.from_user.id, None)
     trade_drafts.pop(message.from_user.id, None)
     admin_waiting_group.discard(message.from_user.id)
     admin_selected_group.pop(message.from_user.id, None)
@@ -1565,6 +1578,122 @@ async def remove_allowed_group(message: types.Message, chat_id: int, leave: bool
     await send_admin_groups(message)
 
 
+def parse_history_date(text: str) -> datetime:
+    for pattern, date_format in ((r"\d{2}\.\d{2}\.\d{4}", "%d.%m.%Y"), (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d")):
+        if re.fullmatch(pattern, text.strip()):
+            return datetime.strptime(text.strip(), date_format).replace(tzinfo=TASHKENT_TZ)
+    raise ValueError("Sanani DD.MM.YYYY shaklida kiriting. Masalan: 01.12.2026.")
+
+
+async def receive_history_date(message: types.Message):
+    user_id = message.from_user.id
+    query = admin_history_inputs[user_id]
+    try:
+        selected = parse_history_date(message.text or "")
+    except ValueError:
+        return await message.answer("Sana noto‘g‘ri. DD.MM.YYYY shaklida haqiqiy sanani kiriting. Masalan: 25.12.2026.")
+    if "start" not in query:
+        query["start"] = selected
+        return await message.answer("📅 Qaysi sanagacha?\nDD.MM.YYYY shaklida kiriting. Kiritilgan oxirgi kun ham hisobga olinadi.")
+    if selected < query["start"]:
+        return await message.answer("Oxirgi sana boshlanish sanasidan oldin bo‘lmasin. Qaysi sanagacha ko‘rsatilsin?")
+    try:
+        end = selected + timedelta(days=1)
+    except OverflowError:
+        return await message.answer("Sana juda katta. Boshqa sanani kiriting.")
+    # Har bir admin uchun bittadan faol hisobot; eski tugmalar yangi qidiruvga aralashmaydi.
+    for old_token, old in list(admin_history_reports.items()):
+        if old["owner"] == user_id or old["expires_at"] <= time.time():
+            admin_history_reports.pop(old_token, None)
+    token = secrets.token_urlsafe(9)
+    query = {"owner": user_id, "start": query["start"], "end": end, "expires_at": time.time() + 3600}
+    admin_history_reports[token] = query
+    admin_history_inputs[user_id] = {"viewing": True}
+    await message.answer("📜 Savdolar tarixi tayyor.", reply_markup=admin_keyboard([[ADMIN_HISTORY], [ADMIN_BACK]]))
+    text, keyboard = await render_trade_history(query, token, 0)
+    await message.answer(text, reply_markup=keyboard, disable_web_page_preview=True)
+
+
+def history_timestamp(value) -> str:
+    if not value:
+        return "Saqlanmagan"
+    return datetime.fromtimestamp(float(value), TASHKENT_TZ).strftime("%d.%m.%Y %H:%M")
+
+
+async def render_trade_history(query: dict, token: str, page: int):
+    start, end = query["start"].timestamp(), query["end"].timestamp()
+    records = sorted(
+        ((key, deal) for key, deal in savdo_ma_lumotlari.items() if start <= float(deal.get("created_at") or 0) < end),
+        key=lambda item: (item[1].get("created_at", 0), item[0][1]), reverse=True,
+    )
+    completed = [deal for _, deal in records if deal.get("status") in TERMINAL_TRADE_STATUSES and deal.get("status") != "Bekor qilindi"]
+    cancelled = sum(deal.get("status") == "Bekor qilindi" for _, deal in records)
+    pages = max(1, (len(records) + 2) // 3)
+    page = min(max(page, 0), pages - 1)
+    title = f"📜 <b>SAVDOLAR TARIXI</b>\n{query['start']:%d.%m.%Y} — {query['end'] - timedelta(days=1):%d.%m.%Y} (Toshkent)"
+    summary = (
+        f"\n\nSavdolar: <b>{len(records)}</b> · Yakunlangan: {len(completed)} · Bekor: {cancelled}"
+        f"\nYakunlangan savdolar summasi: {format_amount(sum(d.get('price') or 0 for d in completed))} so‘m"
+        f"\nYakunlanganlar xizmat haqi: {format_amount(sum(d.get('service_fee') or 0 for d in completed))} so‘m"
+        f"\nYakunlanganlar jami: {format_amount(sum(d.get('total') or 0 for d in completed))} so‘m"
+    )
+    rows = [title + summary]
+    if not records:
+        rows.append("Bu davrda boshlangan savdo topilmadi.")
+    def money(value):
+        return f"{format_amount(value)} so‘m" if value is not None else "Saqlanmagan"
+    def rating(deal, user_id):
+        stars = deal.get("ratings", {}).get(str(user_id))
+        return f"{stars}/5 ⭐" if stars else "Baholanmagan"
+    for (chat_id, number), deal in records[page * 3:(page + 1) * 3]:
+        buyer, seller = deal["oluvchi_id"], deal["sotuvchi_id"]
+        group = known_groups.get(str(chat_id), {})
+        label = html.escape((group.get("title") or str(chat_id))[:100])
+        url = f"https://t.me/{group['username']}" if group.get("username") else group.get("invite_link")
+        if url:
+            label = f'<a href="{html.escape(url, quote=True)}">{label}</a>'
+        rows.append(
+            f"<b>SAVDO #{number}</b> · {html.escape(deal.get('status', 'Noma’lum'))}"
+            f"\n👥 Guruh: {label}"
+            f"\n🛒 Oluvchi: {await get_user_info(buyer)} · {rating(deal, buyer)}"
+            f"\n🧑‍💼 Sotuvchi: {await get_user_info(seller)} · {rating(deal, seller)}"
+            f"\n🕐 Boshlangan: {history_timestamp(deal.get('created_at'))}"
+            f"\n🏁 Tugagan: {history_timestamp(deal.get('ended_at')) if deal.get('status') in TERMINAL_TRADE_STATUSES else 'Hali yakunlanmagan'}"
+            f"\n💵 Savdo summasi: {money(deal.get('price'))}"
+            f"\n💼 Xizmat haqi: {money(deal.get('service_fee'))}"
+            f"\n💳 Umumiy summa: {money(deal.get('total'))}"
+            + (f"\n✅ To‘lov tasdiqlangan: {history_timestamp(deal.get('confirmed_at'))}" if deal.get("confirmed_at") else "")
+        )
+    rows.append(f"Sahifa {page + 1}/{pages}\nSaralash: savdo boshlangan sana bo‘yicha. Eski yozuvlarda ayrim ma’lumotlar saqlanmagan bo‘lishi mumkin.")
+    navigation = []
+    if page:
+        navigation.append(InlineKeyboardButton(text="⬅️ Oldingi", callback_data=f"history:{token}:{page - 1}"))
+    if page + 1 < pages:
+        navigation.append(InlineKeyboardButton(text="Keyingi ➡️", callback_data=f"history:{token}:{page + 1}"))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[navigation]) if navigation else None
+    return "\n\n".join(rows), keyboard
+
+
+@dp.callback_query(F.data.startswith("history:"))
+async def trade_history_page(call: types.CallbackQuery):
+    if not call.message or call.message.chat.type != "private" or call.from_user.id not in ADMINS:
+        return await call.answer("Bu bo‘lim faqat bot adminlari uchun.", show_alert=True)
+    try:
+        _, token, page_text = call.data.split(":")
+        page = int(page_text)
+    except (ValueError, AttributeError):
+        return await call.answer("Noto‘g‘ri sahifa.", show_alert=True)
+    query = admin_history_reports.get(token)
+    if not query or query["owner"] != call.from_user.id or query["expires_at"] <= time.time():
+        return await call.answer("Hisobot eskirgan. Savdolar tarixidan sanalarni qayta tanlang.", show_alert=True)
+    await call.answer()
+    text, keyboard = await render_trade_history(query, token, page)
+    try:
+        await call.message.edit_text(text, reply_markup=keyboard, disable_web_page_preview=True)
+    except Exception as exc:
+        logging.warning("Tarix sahifasi yangilanmadi: %s", exc)
+
+
 @dp.message(
     F.chat.type == "private", F.from_user.id.in_(ADMINS),
     F.chat_shared | (F.text & ~F.text.startswith("/")),
@@ -1573,9 +1702,24 @@ async def admin_menu_message(message: types.Message):
     user_id = message.from_user.id
     text = message.text or ""
     if text == ADMIN_SETTINGS:
+        admin_history_inputs.pop(user_id, None)
+        invite_role_choices.pop(user_id, None)
         admin_waiting_group.discard(user_id)
         admin_selected_group.pop(user_id, None)
-        return await message.answer("⚙️ Admin sozlamalari", reply_markup=admin_keyboard([[ADMIN_GROUPS], [ADMIN_BACK]]))
+        return await message.answer("⚙️ Admin sozlamalari", reply_markup=admin_keyboard([[ADMIN_GROUPS], [ADMIN_HISTORY], [ADMIN_BACK]]))
+    if text == ADMIN_HISTORY:
+        trade_drafts.pop(user_id, None)
+        invite_role_choices.pop(user_id, None)
+        admin_waiting_group.discard(user_id)
+        admin_selected_group.pop(user_id, None)
+        admin_history_inputs[user_id] = {}
+        return await message.answer("📅 Qaysi sanadan boshlansin?\nSanani DD.MM.YYYY shaklida kiriting. Masalan: 01.12.2026.\nVaqtlar Toshkent vaqti bilan ko‘rsatiladi.", reply_markup=admin_keyboard([[ADMIN_BACK]]))
+    if user_id in admin_history_inputs:
+        if text == ADMIN_BACK:
+            return await admin_menu_message(message.model_copy(update={"text": ADMIN_SETTINGS}))
+        if admin_history_inputs[user_id].get("viewing"):
+            return await message.answer("Yangi davr uchun «📜 Savdolar tarixi»ni bosing yoki orqaga qayting.")
+        return await receive_history_date(message)
     if text in (ADMIN_GROUPS, "👥 Qo‘shilgan guruhlar"):
         return await send_admin_groups(message)
     if text == ADMIN_ADD_GROUP:
@@ -1619,6 +1763,7 @@ async def start_savdo(message: types.Message):
             return await join_trade_invite(message, message.from_user, token_match.group(1))
         trade_drafts.pop(user_id, None)
         invite_role_choices.pop(user_id, None)
+        admin_history_inputs.pop(user_id, None)
         admin_waiting_group.discard(user_id)
         admin_selected_group.pop(user_id, None)
         return await message.answer("Savdo botiga xush kelibsiz. Pastdagi menyudan tanlang:", reply_markup=home_keyboard(user_id))
@@ -1740,6 +1885,7 @@ async def end_savdo(message: types.Message):
             faol_savdolar.discard(deal_key)
             ended_deals.pop(deal_key, None)
             deal["status"] = "Bekor qilindi"
+            deal.update(ended_at=time.time(), ended_by=message.from_user.id)
             save_state()
             await message.answer(
                 f"\u2728 <b>Savdo #{trade_number} bekor qilindi</b>\n"
@@ -1763,6 +1909,7 @@ async def end_savdo(message: types.Message):
             save_state()
             return await message.answer(f"⚠️ SAVDO #{trade_number}: kamida bitta qatnashchidan adminlik olinmadi. Bot huquqlarini tekshiring.")
         deal["status"] = "To‘liq yakunlandi"
+        deal.update(ended_at=time.time(), ended_by=message.from_user.id)
         deal["ratings"] = {}
         ended_deals.pop(deal_key, None)
         await redact_payment_message(message.chat.id, deal, trade_number)
@@ -1858,6 +2005,7 @@ async def cancel_trade(message: types.Message):
     faol_savdolar.discard(deal_key)
     ended_deals.pop(deal_key, None)
     deal["status"] = "Bekor qilindi"
+    deal.update(ended_at=time.time(), ended_by=message.from_user.id)
     await redact_payment_message(message.chat.id, deal, trade_number)
     save_state()
     if deal.get("message_id"):

@@ -119,6 +119,117 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(self.app.ADMIN_ADD_GROUP)
         await self.send(str(self.session.group.id))
 
+    def history_deal(self, number, local_time, **overrides):
+        stamp = datetime.strptime(local_time, "%d.%m.%Y %H:%M").replace(tzinfo=self.app.TASHKENT_TZ).timestamp()
+        deal = {"oluvchi_id": 11, "sotuvchi_id": 22, "created_at": stamp, "ended_at": stamp + 600,
+                "status": "Yakunlandi", "price": 50000, "service_fee": 10000, "total": 60000,
+                "ratings": {"11": 5, "22": 4}}
+        deal.update(overrides)
+        self.app.savdo_ma_lumotlari[(self.session.group.id, number)] = deal
+        return deal
+
+    async def request_history(self, start="25.12.2026", end="25.12.2026"):
+        await self.send(self.app.ADMIN_HISTORY)
+        await self.send(start)
+        await self.send(end)
+        return self.replies()[-1]
+
+    async def test_history_menu_and_date_validation_back_and_nonadmin_access(self):
+        await self.send(self.app.ADMIN_SETTINGS)
+        labels = [row[0].text for row in self.replies()[-1].reply_markup.keyboard]
+        self.assertEqual(labels, [self.app.ADMIN_GROUPS, self.app.ADMIN_HISTORY, self.app.ADMIN_BACK])
+        count = len(self.replies())
+        await self.send(self.app.ADMIN_HISTORY, chat_id=77, user_id=77)
+        await self.send("25.12.2026", chat_id=77, user_id=77)
+        self.assertEqual(len(self.replies()), count)
+        await self.send(self.app.ADMIN_HISTORY)
+        await self.send("31.02.2026")
+        self.assertEqual(self.app.admin_history_inputs[1], {})
+        await self.send("25.12.2026")
+        await self.send("24.12.2026")
+        self.assertIn("oldin", self.replies()[-1].text)
+        self.assertIn("start", self.app.admin_history_inputs[1])
+        await self.send(self.app.ADMIN_BACK)
+        self.assertNotIn(1, self.app.admin_history_inputs)
+        self.assertIn(self.app.ADMIN_HISTORY, [row[0].text for row in self.replies()[-1].reply_markup.keyboard])
+
+    async def test_history_date_range_is_inclusive_in_tashkent_and_shows_financials_and_ratings(self):
+        self.setup_trade_group()
+        self.history_deal(1, "24.12.2026 23:59")
+        self.history_deal(2, "25.12.2026 00:00")
+        self.history_deal(3, "25.12.2026 23:59", status="Bekor qilindi")
+        self.history_deal(4, "26.12.2026 00:00")
+        report = await self.request_history()
+        self.assertIn("SAVDO #2", report.text)
+        self.assertIn("SAVDO #3", report.text)
+        self.assertNotIn("SAVDO #1", report.text)
+        self.assertNotIn("SAVDO #4", report.text)
+        self.assertIn("tg://user?id=11", report.text)
+        self.assertIn("tg://user?id=22", report.text)
+        self.assertIn("5/5", report.text)
+        self.assertIn("4/5", report.text)
+        self.assertIn("25.12.2026 00:00", report.text)
+        self.assertIn("25.12.2026 00:10", report.text)
+        self.assertIn("Yakunlanganlar xizmat haqi: 10 000", report.text)
+        self.assertIn("Umumiy summa: 60 000", report.text)
+        self.assertLess(len(report.text), 4096)
+        await self.send(self.app.ADMIN_BACK)
+        self.assertIn(self.app.ADMIN_HISTORY, [row[0].text for row in self.replies()[-1].reply_markup.keyboard])
+
+    async def test_history_empty_range_and_legacy_missing_values(self):
+        self.setup_trade_group()
+        report = await self.request_history()
+        self.assertIn("topilmadi", report.text)
+        self.history_deal(1, "25.12.2026 12:00", ended_at=None, ratings={}, price=None, service_fee=None, total=None)
+        report = await self.request_history()
+        self.assertIn("Tugagan: Saqlanmagan", report.text)
+        self.assertIn("Baholanmagan", report.text)
+        self.assertIn("Savdo summasi: Saqlanmagan", report.text)
+
+    async def test_history_pagination_is_owner_scoped_and_limits_message_size(self):
+        self.setup_trade_group()
+        for number in range(1, 8):
+            self.history_deal(number, f"25.12.2026 12:0{number}")
+        report = await self.request_history()
+        self.assertIn("Sahifa 1/3", report.text)
+        data = report.reply_markup.inline_keyboard[0][0].callback_data
+        async def click(user_id=1):
+            await self.feed(callback_query=CallbackQuery(
+                id=f"history-{user_id}-{self.update_id}", from_user=self.message(user_id=user_id).from_user,
+                chat_instance="private", message=self.message("report", user_id=user_id, chat_id=user_id), data=data,
+            ))
+        before = len([m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"])
+        await click(77)
+        await click(2)
+        self.assertEqual(len([m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"]), before)
+        await click()
+        edited = [m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"][-1]
+        self.assertIn("Sahifa 2/3", edited.text)
+        self.assertIn("SAVDO #4", edited.text)
+        self.assertNotIn("SAVDO #7", edited.text)
+        self.assertLess(len(edited.text), 4096)
+        for query in self.app.admin_history_reports.values():
+            query["expires_at"] = 0
+        await click()
+        self.assertEqual(len([m for m in self.session.calls if m.__class__.__name__ == "EditMessageText"]), before + 1)
+
+    async def test_trade_finish_and_cancel_timestamps_persist_without_rewriting_history(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        finished = self.app.savdo_ma_lumotlari[key]["ended_at"]
+        self.assertGreaterEqual(finished, self.app.savdo_ma_lumotlari[key]["created_at"])
+        await self.send("/tugatish 1", chat_id=self.session.group.id)
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["ended_at"], finished)
+        await self.send("/boshlash 22 11 100000", chat_id=self.session.group.id)
+        await self.send("/tushmadi 2", chat_id=self.session.group.id)
+        second = (self.session.group.id, 2)
+        self.assertTrue(self.app.savdo_ma_lumotlari[second]["ended_at"])
+        self.app.savdo_ma_lumotlari.clear()
+        self.app.load_state()
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["ended_at"], finished)
+        self.assertEqual(self.app.savdo_ma_lumotlari[second]["ended_by"], 1)
+
     async def test_start_uses_persistent_reply_keyboard_for_env_admin(self):
         await self.send("/start")
         keyboard = self.replies()[-1].reply_markup
