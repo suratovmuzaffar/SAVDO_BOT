@@ -181,6 +181,25 @@ class AllowedGroupsMiddleware(BaseMiddleware):
 dp.update.outer_middleware(AllowedGroupsMiddleware())
 
 
+class EnvAdminCommandsMiddleware(BaseMiddleware):
+    """Slash buyruqlarni handler tanlanishidan oldin yagona joyda himoya qiladi."""
+
+    async def __call__(self, handler, event: types.Message, data):
+        text = event.text or event.caption or ""
+        first = text.split(maxsplit=1)[0] if text else ""
+        if first.startswith("/"):
+            command = first.split("@", 1)[0]
+            private_start = command == "/start" and event.chat.type == "private"
+            if not private_start and not await require_bot_admin(event):
+                return None
+            if private_start and (event.sender_chat or not event.from_user or event.from_user.is_bot):
+                return None
+        return await handler(event, data)
+
+
+dp.message.outer_middleware(EnvAdminCommandsMiddleware())
+
+
 def load_state():
     global next_trade_number
     try:
@@ -455,13 +474,7 @@ async def bot_can_manage_trades(chat_id: int) -> bool:
 
 
 async def require_bot_admin(message: types.Message) -> bool:
-    if message.sender_chat:
-        await message.answer("Buyruqni shaxsiy profilingiz nomidan yuboring. Anonim guruh nomidan bot adminini aniqlab bo‘lmaydi.")
-        return False
-    if message.from_user and message.from_user.id in ADMINS:
-        return True
-    await message.answer("⚠️ Bu buyruq faqat .env dagi ADMINS foydalanuvchilari uchun.")
-    return False
+    return bool(not message.sender_chat and message.from_user and message.from_user.id in ADMINS)
 async def promote_trade_user(chat_id: int, user_id: int, custom_title: str):
     """Savdo qatnashchisiga faqat adminlik maqomini beradi, qo‘shimcha huquqlarsiz."""
     promoted = False
@@ -845,7 +858,6 @@ async def on_trade_rating_clicked(call: types.CallbackQuery):
         await call.answer(f"✅ {rating} yulduz bilan baholandi")
         if len(ratings) == 2:
             await call.message.edit_reply_markup(reply_markup=None)
-            await call.message.answer(f"⭐ Savdo #{trade_number}: ikki tomon ham baholadi. Rahmat!")
     except Exception as e:
         await call.answer(f"⚠️ XATOLIK: {str(e)}", show_alert=True)
 
@@ -1159,9 +1171,25 @@ async def join_open_invite(message: types.Message, user: types.User, token: str,
         invite_role_choices[user.id] = token
         available = [r for r in ("buyer", "seller") if r not in participants]
         keyboard = admin_keyboard([[TRADE_BUYER if r == "buyer" else TRADE_SELLER] for r in available] + [[ADMIN_BACK]])
+        keyboard.one_time_keyboard = False
+        keyboard.input_field_placeholder = "Pastdagi tugmadan rolingizni tanlang"
         if role is None or role not in available:
-            notice = "Bu rol band bo‘ldi. Qolgan rolni tanlang.\n" if role is not None else ""
-            return await message.answer(f"{notice}SAVDO #{invite['trade_number']}: rolingizni tanlang:", reply_markup=keyboard)
+            notice = "⚠️ Siz tanlagan rolni boshqa qatnashchi egalladi.\n\n" if role is not None else ""
+            if len(available) == 2:
+                description = (
+                    "Savdoda kim sifatida qatnashasiz?\n\n"
+                    "🛒 <b>Oluvchi</b> — mahsulot yoki xizmatni sotib olasiz.\n"
+                    "🧑‍💼 <b>Sotuvchi</b> — mahsulot yoki xizmatni sotasiz."
+                )
+            else:
+                remaining = "🛒 Oluvchi" if available[0] == "buyer" else "🧑‍💼 Sotuvchi"
+                occupied = "Sotuvchi" if available[0] == "buyer" else "Oluvchi"
+                description = f"{occupied} roli band.\nSiz uchun bo‘sh rol: <b>{remaining}</b>."
+            return await message.answer(
+                f"🤝 <b>SAVDO #{invite['trade_number']} · ROL TANLASH</b>\n\n{notice}{description}\n\n"
+                "👇 Pastdagi tugmani bosib qo‘shiling.\nIkkala tomon rolini tanlagach, savdo guruhda boshlanadi.",
+                reply_markup=keyboard,
+            )
         async with group_locks.setdefault(chat_id, asyncio.Lock()):
             if not await is_group_member(chat_id, user.id):
                 url = await get_trade_group_url(chat_id)
@@ -1379,6 +1407,8 @@ async def is_private_trade_input(message: types.Message):
 
 @dp.message(F.chat.type == "private", Command("bekor"))
 async def cancel_private_trade_command(message: types.Message):
+    if not await require_bot_admin(message):
+        return
     await cancel_private_trade(message)
 
 
@@ -1435,7 +1465,11 @@ async def private_trade_message(message: types.Message):
             logging.exception("Shaxsiy chatdan savdo ochishda xato")
             return await message.answer("Taklifni yaratishda xato yuz berdi. Qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
         trade_drafts.pop(user_id, None)
-        await message.answer("✅ Taklif tayyor. Asosiy menyuga qaytdingiz.", reply_markup=home_keyboard(user_id))
+        menu_message = await message.answer("\u2063", reply_markup=home_keyboard(user_id), disable_notification=True)
+        try:
+            await bot.delete_message(menu_message.chat.id, menu_message.message_id)
+        except Exception as exc:
+            logging.warning("Vaqtinchalik menyu xabari o‘chirilmadi: %s", exc)
         await show_invite_link(message, token, user_id)
         return
     await show_trade_step(message, draft)
@@ -1753,6 +1787,8 @@ async def start_savdo(message: types.Message):
     if message.chat.type == "private":
         if not message.from_user:
             return
+        if (message.text or "").split()[0].split("@", 1)[0] == "/boshlash" and not await require_bot_admin(message):
+            return
         user_id = message.from_user.id
         remember_user(message.chat.id, message.from_user)
         parts = command_parts(message)
@@ -2022,8 +2058,8 @@ async def cancel_trade(message: types.Message):
 # --- YORDAM KOMANDASI ---
 @dp.message(Command("yordam", "help"))
 async def help_command(message: types.Message):
-    """Savdo boshlash bo‘yicha barcha foydalanuvchilar uchun yordam."""
-    if message.chat.type != "private" and not await require_bot_admin(message):
+    """Buyruqlar qo‘llanmasi faqat .env adminlari uchun."""
+    if not await require_bot_admin(message):
         return
     help_text = """
 \u2728 <b>SAVDO BOTI</b>

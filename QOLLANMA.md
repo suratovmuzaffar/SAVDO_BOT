@@ -3,7 +3,7 @@
 - `/boshlash OLUVCHI_ID SOTUVCHI_ID NARX` — birinchi ID doim oluvchi, ikkinchi ID sotuvchi. `o/s` belgilari ishlatilmaydi. Misol: `/boshlash 123456789 987654321 100000`.
 - `/yordam` — qo‘llanma. `/holat` — savdolar holati.
 - Narxni faqat son bilan: `100000`, `100.000`, `100,000` yoki `100 000` ko‘rinishida kiriting. Harf, `so‘m`, `UZS` va boshqa matn qabul qilinmaydi. Natija `100 000 so‘m` sifatida ko‘rsatiladi. Narx musbat butun so‘m bo‘lishi kerak; `1` so‘m ham qabul qilinadi.
-- Oddiy foydalanuvchilar savdoni botning shaxsiy chatida `/boshlash` → `🛍 Savdo boshlash` orqali ochadi. Guruhdagi `/boshlash USER USER NARX` orqali savdo ochish faqat adminlar uchun.
+- Oddiy foydalanuvchilar savdoni botning shaxsiy chatidagi `🛍 Savdo boshlash` tugmasi orqali ochadi. `/boshlash` va qolgan boshqaruv buyruqlari barcha chatlarda faqat `.env`dagi adminlar uchun.
 - Guruhdagi savdo va boshqaruv buyruqlarini faqat `.env`dagi `ADMINS` ishlatadi. Guruh egasi yoki boshqa Telegram admini bo‘lishning o‘zi ruxsat bermaydi. To‘lov tasdig‘i uchun `/tushdi` alohida bajariladi.
 - `/holat` - savdo holati va boshlangan sana/vaqt.
 - `/tugatish [ID]` yoki qatnashchi xabariga reply qilib `/tugatish` — faol yoki xatoli savdoni yakunlaydi, vaqtinchalik adminliklarni oladi.
@@ -30,9 +30,9 @@ Taklif havolasi 30 daqiqa amal qiladi va ikkita turli qatnashchi uchun ishlaydi.
 
 Sherik havola orqali qo‘shilgach, ikkala qatnashchiga tanlangan guruhda vaqtinchalik adminlik beriladi. Sotuvchiga `SOTUVCHI #RAQAM`, oluvchiga `OLUVCHI #RAQAM` unvoni qo‘yiladi va savdo darhol to‘lov bosqichiga o‘tadi. Guruhdagi xabarda ikkala qatnashchining bosiladigan profil havolalari ko‘rsatiladi. Oddiy foydalanuvchi va admin yaratgan yangi savdolarda qo‘shimcha tasdiqlash bloki yoki `Roziman` tugmasi chiqmaydi. Pul tushganini admin `/tushdi` orqali alohida tasdiqlaydi.
 
-Taklif xabarida `📤 Sherikka yuborish` ostida `❌ Bekor qilish` inline tugmasi bor. Taklifni faqat yaratuvchisi bekor qila oladi. Savdo boshlangach yoki taklif bekor qilingach, ikkala tugma barcha saqlangan taklif kartalaridan olib tashlanadi; eski havola va eski rol tanlash menyusi yangi qatnashchi qo‘shmaydi. Pastki asosiy menyuda taklif uchun alohida tugmalar yo‘q. Kutayotgan taklifni `🛍 Savdo boshlash` orqali qayta ko‘rish yoki shaxsiy `/bekor` bilan bekor qilish mumkin. Har bir foydalanuvchida bitta faol kutayotgan taklif bo‘ladi. Ochilgan savdoni guruhda admin boshqaradi.
+Taklif xabarida `📤 Sherikka yuborish` ostida `❌ Bekor qilish` inline tugmasi bor. Taklifni faqat yaratuvchisi bekor qila oladi. Savdo boshlangach yoki taklif bekor qilingach, ikkala tugma barcha saqlangan taklif kartalaridan olib tashlanadi; eski havola va eski rol tanlash menyusi yangi qatnashchi qo‘shmaydi. Pastki asosiy menyuda taklif uchun alohida tugmalar yo‘q. Kutayotgan taklifni `🛍 Savdo boshlash` orqali qayta ko‘rish mumkin. `/bekor` buyrug‘i faqat `.env`dagi adminning o‘z shakli yoki taklifi uchun ishlaydi. Oddiy foydalanuvchi taklif xabaridagi bekor qilish tugmasidan foydalanadi. Har bir foydalanuvchida bitta faol kutayotgan taklif bo‘ladi. Ochilgan savdoni guruhda admin boshqaradi.
 
-Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish, `❌ Bekor qilish` yoki shaxsiy chatdagi `/bekor` bilan shaklni bekor qilish mumkin. `/boshlash` shaklni tozalab bosh menyuga qaytaradi. Telegram taklif havolalari uchun `/start` ham saqlangan. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
+Savdo shaklini to‘ldirish davomida `⬅️ Orqaga` bilan oldingi bosqichga qaytish yoki `❌ Bekor qilish` bilan shaklni bekor qilish mumkin. `.env`dagi admin o‘z shaklini `/bekor` bilan ham bekor qila oladi. Tugallanmagan shakl bot restartida tozalanadi; yaratilgan taklif havolalari va ochilgan savdolar esa saqlanadi. Taklif yaratilgandagi xizmat haqi keyin sozlama o‘zgarsa ham ushbu taklif uchun saqlanadi.
 
 Tanlangan rollar diskka saqlanadi. Restartdan keyin havolani qayta ochish orqali davom etish mumkin. Oldingi versiyada yaratilgan rolga bog‘langan takliflar uchun moslik saqlangan; yangi takliflar umumiy bitta havola bilan yaratiladi.
 
@@ -48,7 +48,9 @@ Botning o‘z Telegram huquqlari alohida tekshiriladi. Qatnashchiga vaqtinchalik
 
 Savdo qatnashchisi avvaldan guruh administratori yoki egasi bo‘lsa, uning huquq va unvoni o‘zgartirilmaydi. Savdo uchun yangi berilgan vaqtinchalik adminliklar alohida saqlanadi va yakunda faqat ular olinadi. Olib tashlashda xato bo‘lsa, yozuv saqlanadi va admin `/tugatish` orqali qayta urinishi mumkin. Bu ma’lumot restartdan keyin ham saqlanadi.
 
-Oddiy foydalanuvchi shaxsiy `/boshlash`, `/yordam`, o‘z shakli yoki hali ishlatilmagan taklifini `/bekor` qilish hamda odatiy savdo havolalari bilan ishlashni davom ettiradi. Bu amallar unga boshqalarning savdosini boshqarish ruxsatini bermaydi.
+Slash buyruqlar uchun umumiy middleware barcha yangi va eski aliaslarni, bot username qo‘shilgan shakllarni hamda noma’lum buyruqlarni handlerdan oldin tekshiradi. Telegram guruhidagi admin yoki egasi bo‘lish bu tekshiruvdan ozod qilmaydi. `/boshlash`, `/yordam`, `/bekor` shaxsiy chatda ham faqat `.env` adminlar uchun. Oddiy foydalanuvchi savdo yaratish, rol tanlash va o‘z taklifini bekor qilishni tugmalar orqali bajaradi.
+
+Ruxsatsiz buyruqqa bot shaxsiy chatda ham, guruhda ham hech qanday javob bermaydi. Anonim yoki yuboruvchisi aniqlanmagan buyruqlar ham jim e’tiborsiz qoldiriladi. Shaxsiy `/start` va taklif havolalari foydalanuvchining botga kirishi uchun saqlangan; ular admin boshqaruv huquqlarini bermaydi.
 
 ## Savdoga guruh qo‘shish
 

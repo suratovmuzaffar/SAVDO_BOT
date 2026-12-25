@@ -106,6 +106,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def feed(self, **event):
+        self.reply_count_before_last_event = len(self.replies())
         self.update_id += 1
         await self.app.dp.feed_update(self.app.bot, Update(update_id=self.update_id, **event))
 
@@ -229,6 +230,56 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.app.load_state()
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["ended_at"], finished)
         self.assertEqual(self.app.savdo_ma_lumotlari[second]["ended_by"], 1)
+
+    async def test_every_non_start_command_is_denied_to_non_env_users_in_all_chats(self):
+        import copy
+        self.setup_trade_group()
+        await self.open_trade()
+        token = await self.make_open_invite(creator=33)
+        snapshot = copy.deepcopy((self.app.savdo_ma_lumotlari, self.app.trade_invites, self.app.allowed_groups))
+        commands = ("boshlash 11 22 50000", "end 1", "tugatish 1", "cancel 1", "tushmadi 1",
+                    "confirm 1", "tushdi 1", "status", "holat", "help", "yordam", "bekor", "id", "unknown")
+        for role in ("member", "administrator", "creator"):
+            self.session.member_roles[44] = role
+            for chat_id in (44, self.session.group.id):
+                for command in commands:
+                    for suffix in ("", "@test_bot"):
+                        head, *args = command.split(maxsplit=1)
+                        text = f"/{head}{suffix}" + (" " + args[0] if args else "")
+                        with self.subTest(role=role, chat=chat_id, command=text):
+                            count = len(self.replies())
+                            calls = len(self.session.calls)
+                            await self.send(text, chat_id=chat_id, user_id=44)
+                            self.assertEqual(len(self.replies()), count)
+                            self.assertEqual(len(self.session.calls), calls)
+                            self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
+                            self.assertEqual((self.app.savdo_ma_lumotlari, self.app.trade_invites, self.app.allowed_groups), snapshot)
+        self.assertEqual(self.app.trade_invites[token]["participants"], {})
+
+    async def test_anonymous_commands_and_forwarded_admin_identity_do_not_bypass_access(self):
+        self.setup_trade_group()
+        for command in ("/start", "/boshlash", "/yordam", "/bekor", "/end 1", "/confirm 1", "/cancel 1", "/status"):
+            for sender in (None, self.message().from_user):
+                message = self.message(command, chat_id=self.session.group.id).model_copy(update={"from_user": sender, "sender_chat": self.session.group})
+                await self.feed(message=message)
+                self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
+        forged = self.message("/holat", user_id=44, chat_id=44).model_copy(update={"forward_from": self.message().from_user})
+        await self.feed(message=forged)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
+        caption = self.message(None, user_id=44, chat_id=44).model_copy(update={"caption": "/tushdi 1"})
+        await self.feed(message=caption)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
+
+    async def test_private_boshlash_and_bekor_cannot_change_regular_user_draft(self):
+        self.setup_trade_group()
+        await self.send(self.app.TRADE_START, user_id=11, chat_id=11)
+        before = dict(self.app.trade_drafts[11])
+        for command in ("/boshlash", "/bekor", "/help", "/yordam"):
+            await self.send(command, user_id=11, chat_id=11)
+            self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
+            self.assertEqual(self.app.trade_drafts[11], before)
+        await self.send(self.app.TRADE_CANCEL, user_id=11, chat_id=11)
+        self.assertNotIn(11, self.app.trade_drafts)
 
     async def test_start_uses_persistent_reply_keyboard_for_env_admin(self):
         await self.send("/start")
@@ -506,14 +557,14 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.session.member_roles[44] = "administrator"
         await self.open_trade(user_id=44)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
-        self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
 
     async def test_group_owner_cannot_use_admin_commands_without_env_access(self):
         self.setup_trade_group()
         self.session.member_roles[44] = "creator"
         await self.open_trade(user_id=44)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
-        self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
 
     async def test_invite_creator_without_admin_rights_still_starts_after_partner_join(self):
         self.setup_trade_group()
@@ -554,7 +605,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         key = await self.open_trade()
         for command in ("/tushdi 1", "/tugatish 1", "/tushmadi 1"):
             await self.send(command, chat_id=self.session.group.id, user_id=11)
-            self.assertIn("ADMINS", self.replies()[-1].text)
+            self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
     async def test_missing_bot_rights_prevent_both_trade_flows(self):
@@ -587,9 +638,9 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.consent(22)
         self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
 
-    async def test_help_is_available_to_regular_user(self):
+    async def test_help_is_restricted_to_env_admins(self):
         await self.send("/yordam", chat_id=11, user_id=11)
-        self.assertIn(self.app.TRADE_START, self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
 
     async def test_single_group_wizard_skips_group_picker(self):
         self.setup_trade_group()
@@ -686,7 +737,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         await self.send("/boshlash 22 11 100000", chat_id=self.session.group.id, user_id=11)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
-        self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
 
     async def test_removed_group_is_rechecked_before_invite_creation(self):
         self.setup_trade_group()
@@ -725,7 +776,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send("/start", chat_id=11, user_id=11)
         self.assertNotIn(11, self.app.trade_drafts)
         self.assertIn(22, self.app.trade_drafts)
-        await self.send("/bekor", chat_id=22, user_id=22)
+        await self.send(self.app.TRADE_CANCEL, chat_id=22, user_id=22)
         self.assertNotIn(22, self.app.trade_drafts)
 
     async def test_admin_can_switch_between_trade_wizard_and_group_settings(self):
@@ -799,7 +850,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token = await self.make_invite()
         await self.send("/bekor", chat_id=22, user_id=22)
         self.assertEqual(self.app.trade_invites[token]["status"], "waiting")
-        await self.send("/bekor", chat_id=11, user_id=11)
+        await self.press_invite_cancel(self.app.active_invite(11)[0], user_id=11)
         self.assertEqual(self.app.trade_invites[token]["status"], "cancelled")
         await self.send(f"/start join_{token}", chat_id=22, user_id=22)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
@@ -807,7 +858,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_cancel_revokes_waiting_link(self):
         self.setup_trade_group()
         token = await self.make_invite()
-        await self.send("/bekor", chat_id=11, user_id=11)
+        await self.press_invite_cancel(self.app.active_invite(11)[0], user_id=11)
         self.assertEqual(self.app.trade_invites[token]["status"], "cancelled")
 
     async def test_expired_invite_is_rejected(self):
@@ -861,7 +912,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token = await self.make_invite()
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
         self.assertEqual(len(self.app.trade_invites), 1)
-        await self.send("/bekor", chat_id=11, user_id=11)
+        await self.press_invite_cancel(self.app.active_invite(11)[0], user_id=11)
         new_token = await self.make_invite()
         self.assertNotEqual(token, new_token)
         self.assertEqual(self.app.trade_invites[token]["trade_number"], 1)
@@ -925,7 +976,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("100 000 so‘m", card.text)
                 self.assertIn(token, card.reply_markup.inline_keyboard[0][0].url)
                 self.assertNotIn(11, self.app.trade_drafts)
-                await self.send("/bekor", chat_id=11, user_id=11)
+                await self.press_invite_cancel(self.app.active_invite(11)[0], user_id=11)
 
     async def test_one_som_is_accepted_on_first_message(self):
         self.setup_trade_group()
@@ -1361,7 +1412,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             for command in ("/boshlash 22 11 100000", "/tushdi 1", "/tugatish 1", "/tushmadi 1", "/holat", "/yordam"):
                 with self.subTest(role=role, command=command):
                     await self.send(command, chat_id=self.session.group.id, user_id=44)
-                    self.assertIn("ADMINS", self.replies()[-1].text)
+                    self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
         self.assertFalse(any(m.__class__.__name__ == "GetChatMember" for m in self.session.calls))
 
@@ -1547,10 +1598,10 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         anonymous = self.message("/holat", chat_id=self.session.group.id).model_copy(update={"sender_chat": self.session.group})
         await self.feed(message=anonymous)
-        self.assertIn("shaxsiy profilingiz", self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
         no_sender = self.message("/tugatish 1", chat_id=self.session.group.id).model_copy(update={"from_user": None})
         await self.feed(message=no_sender)
-        self.assertIn("ADMINS", self.replies()[-1].text)
+        self.assertEqual(len(self.replies()), self.reply_count_before_last_event)
         self.assertEqual(self.promotions(), [])
 
     async def test_non_env_group_owner_cannot_use_admin_panel_callback(self):
@@ -1583,7 +1634,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
 
     async def test_localized_private_home_and_help_work_without_changing_join_links(self):
-        await self.send("/boshlash", chat_id=11, user_id=11)
+        await self.send("/start", chat_id=11, user_id=11)
         self.assertEqual(self.replies()[-1].reply_markup.keyboard[0][0].text, self.app.TRADE_START)
         await self.send("/yordam")
         for command in ("/boshlash", "/tugatish", "/tushdi", "/tushmadi", "/holat"):
@@ -1661,7 +1712,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token = await self.make_invite()
         await self.send("/tushmadi", chat_id=11, user_id=11)
         self.assertEqual(self.app.trade_invites[token]["status"], "waiting")
-        await self.send("/bekor", chat_id=11, user_id=11)
+        await self.press_invite_cancel(self.app.active_invite(11)[0], user_id=11)
         self.assertEqual(self.app.trade_invites[token]["status"], "cancelled")
 
 
