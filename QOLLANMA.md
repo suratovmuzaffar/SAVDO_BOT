@@ -38,6 +38,14 @@ Tanlangan rollar diskka saqlanadi. Restartdan keyin havolani qayta ochish orqali
 
 ## Boshqaruv ruxsatlari
 
+Guruh moderatsiyasi ham faqat `.env`dagi adminlar uchun:
+
+- `/ogohlantirish USER_ID [sabab]` yoki `/warn USER_ID [sabab]` — ogohlantirish beradi. Ikkinchi ogohlantirishda foydalanuvchi shu guruhdan muddatsiz bloklanadi.
+- `/ban USER_ID [sabab]` yoki `/cheklash USER_ID [sabab]` — ogohlantirish kutmasdan guruhdan bloklaydi.
+- Foydalanuvchining xabariga reply qilib `/warn sabab` yoki `/ban sabab` yuborish ham mumkin. Aniq target argumenti berilsa ID, tanilgan `@username` yoki profil havolasi ishlatiladi.
+
+Ogohlantirishlar guruhlar bo‘yicha alohida sanaladi va diskka saqlanadi. Botga guruhda administrator va foydalanuvchilarni bloklash (`can_restrict_members`) huquqi kerak. Bot, `.env` adminlari va doimiy guruh adminlari bu buyruqlar bilan cheklanmaydi. Savdo uchun botning o‘zi vaqtincha admin qilgan qatnashchidan avval vaqtinchalik adminlik olinadi, keyin bloklanadi. Uning faol savdosi avtomatik yopilmaydi; admin savdo holati haqida ogohlantiriladi. Bloklash bajarilmasa, hisoblagich saqlanadi va huquqlarni tiklab `/ban USER_ID` bilan qayta urinish mumkin. Buyruqlar oddiy foydalanuvchi, boshqa guruh admini yoki anonim guruh nomidan yuborilsa bot jim qoladi.
+
 Admin sozlamalarida `👥 Ruxsat berilgan guruhlar` ostida `📜 Savdolar tarixi` bor. Avval boshlanish sanasini, keyin oxirgi sanani `DD.MM.YYYY` shaklida kiriting (`YYYY-MM-DD` ham qabul qilinadi). Oxirgi kun to‘liq hisobga olinadi; tanlash savdo boshlangan sana va Toshkent vaqti bo‘yicha bajariladi. Hisobot barcha saqlangan guruhlardagi savdolarni, jumladan faol, yakunlangan va bekor qilingan savdolarni qamrab oladi. Hali qatnashchilari yig‘ilmagan takliflar savdolar ro‘yxatiga kirmaydi.
 
 Har bir savdoda raqam, holat, guruh, oluvchi va sotuvchining profil havolalari, har birining bergan yulduzli bahosi, boshlanish va tugash vaqti, savdo summasi, xizmat haqi va jami ko‘rsatiladi. To‘lov tasdiqlangan vaqt bo‘lsa u ham chiqadi. Bir sahifada uchta savdo, pastida oldingi/keyingi tugmalari bor. Umumiy statistika yakunlangan savdolar bo‘yicha hisoblanadi; bekor qilingan va faol savdolar daromadga qo‘shilmaydi. Bu hisob haqiqiy bank tushumining tekshiruvi emas, saqlangan savdo yozuvlaridan tuziladi. Eski yozuvlarda saqlanmagan vaqt va summalar o‘rniga `Saqlanmagan`, baho bo‘lmasa `Baholanmagan` chiqadi. Yangi yakunlangan yoki bekor qilingan savdoning tugash vaqti va buyruqni bajargan admin IDsi saqlanadi. Qidiruv faqat `.env`dagi adminlar uchun; sahifalash tugmalari qidiruvni ochgan adminga tegishli va bir soat amal qiladi. Restartdan keyin sanalarni qayta tanlang.

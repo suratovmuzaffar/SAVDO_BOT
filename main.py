@@ -139,6 +139,7 @@ private_locks = {}
 trade_drafts = {}
 invite_role_choices = {}
 trade_invites = {}
+group_warnings = {}
 invite_locks = {}
 INVITE_TTL_SECONDS = 1800
 TRADE_START = "🛍 Savdo boshlash"
@@ -213,6 +214,7 @@ def load_state():
         allowed_groups.update(map(int, data.get("allowed_groups", [])))
         blocked_groups.update(map(int, data.get("blocked_groups", [])))
         trade_invites.update(data.get("trade_invites", {}))
+        group_warnings.update(data.get("group_warnings", {}))
         for item in data.get("deals", []):
             deal_key = (int(item["chat_id"]), int(item["trade_number"]))
             saved_status = item.get("status", STATUS_PENDING)
@@ -309,6 +311,7 @@ def save_state():
             "allowed_groups": sorted(allowed_groups),
             "blocked_groups": list(blocked_groups),
             "trade_invites": trade_invites,
+            "group_warnings": group_warnings,
         }
         temp_path = state_path.with_suffix(".tmp")
         temp_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -2055,6 +2058,95 @@ async def cancel_trade(message: types.Message):
             pass
     await message.answer(f"❌ <b>Savdo #{trade_number} bekor qilindi.</b>")
 
+@dp.message(Command("ogohlantirish", "warn", "ban", "cheklash"))
+async def moderate_group_user(message: types.Message):
+    if not await require_bot_admin(message):
+        return
+    if message.chat.type not in ("group", "supergroup"):
+        return await message.answer("Bu buyruqni foydalanuvchi bor savdo guruhida yuboring.")
+    parts = command_parts(message)
+    command = parts[0].split("@", 1)[0].lstrip("/")
+    warning = command in ("ogohlantirish", "warn")
+    try:
+        reply = message.reply_to_message
+        args = parts[1:]
+        explicit = bool(args and (args[0].isdigit() or args[0].startswith(("@", "https://", "http://", "tg://"))))
+        if explicit:
+            target_id = await resolve_user_id(args[0], message)
+            reason = " ".join(args[1:])
+        elif reply and reply.from_user and not reply.sender_chat:
+            target_id = reply.from_user.id
+            reason = " ".join(args)
+        else:
+            raise ValueError(f"Foydalanuvchining xabariga reply qilib /{command} yuboring yoki /{command} USER_ID [sabab] yozing.")
+        me = await bot.get_me()
+        if target_id <= 0 or target_id in ADMINS or target_id == me.id:
+            raise ValueError("Botni va .env dagi adminlarni bu buyruq bilan cheklab bo‘lmaydi.")
+        bot_member = await bot.get_chat_member(message.chat.id, me.id)
+        if bot_member.status != "administrator" or not getattr(bot_member, "can_restrict_members", False):
+            raise ValueError("Botga guruhda administrator va «Foydalanuvchilarni bloklash» huquqini bering.")
+        member = await bot.get_chat_member(message.chat.id, target_id)
+        temporary = any(
+            key[0] == message.chat.id and target_id in deal.get("temporary_admins", [])
+            and target_id not in deal.get("preserved_admins", [])
+            for key, deal in savdo_ma_lumotlari.items()
+        )
+        if member.status == "creator" or (member.status == "administrator" and not temporary):
+            raise ValueError("Guruh egasi yoki doimiy adminni bot bloklay olmaydi. Avval uning adminligini guruh egasi olishi kerak.")
+        records = group_warnings.setdefault(str(message.chat.id), {})
+        previous = records.get(str(target_id))
+        if member.status == "kicked":
+            return await message.answer(f"🚫 {await get_user_info(target_id)} bu guruhda allaqachon bloklangan.")
+        count = min(2, int((previous or {}).get("count", 0)) + (1 if warning else 0))
+        should_ban = not warning or count >= 2
+        record = {**(previous or {}), "count": count, "pending_ban": should_ban, "banned": False,
+                  "updated_at": time.time(), "by": message.from_user.id, "reason": reason[:300]}
+        records[str(target_id)] = record
+        if not save_state():
+            if previous is None:
+                records.pop(str(target_id), None)
+            else:
+                records[str(target_id)] = previous
+            return await message.answer("Ogohlantirish holatini saqlab bo‘lmadi. Hech kim bloklanmadi; qayta urinib ko‘ring.")
+        if should_ban:
+            try:
+                if member.status == "administrator" and not await demote_trade_user(message.chat.id, target_id):
+                    raise RuntimeError("Savdo uchun berilgan vaqtinchalik adminlikni olib bo‘lmadi.")
+                if not await bot.ban_chat_member(chat_id=message.chat.id, user_id=target_id):
+                    raise RuntimeError("Telegram bloklashni tasdiqlamadi.")
+                current = await bot.get_chat_member(message.chat.id, target_id)
+                if current.status != "kicked":
+                    raise RuntimeError("Telegram tekshiruvida foydalanuvchi hali bloklanmagan.")
+            except Exception as exc:
+                logging.warning("Guruhda bloklash bajarilmadi: %s", exc)
+                return await message.answer(
+                    f"⚠️ Ogohlantirishlar: {count}/2. Bloklash bajarilmadi. Bot huquqlarini tekshirib, /ban {target_id} ni qayta yuboring."
+                )
+            record.update(banned=True, pending_ban=False, banned_at=time.time())
+            saved = save_state()
+            text = f"🚫 {await get_user_info(target_id)} guruhdan bloklandi."
+            if warning:
+                text += "\nSabab: 2 ta ogohlantirish yig‘ildi (2/2)."
+            if not saved:
+                text += "\n⚠️ Bloklandi, lekin natijani diskka saqlashda xatolik yuz berdi."
+            active = [str(key[1]) for key, deal in savdo_ma_lumotlari.items()
+                      if key[0] == message.chat.id and deal.get("status") not in TERMINAL_TRADE_STATUSES
+                      and target_id in (deal.get("oluvchi_id"), deal.get("sotuvchi_id"))]
+            if active:
+                text += "\n⚠️ Faol savdosi bor: #" + ", #".join(active) + ". Savdo holatini tekshiring."
+        else:
+            text = (f"⚠️ {await get_user_info(target_id)} ga ogohlantirish berildi: <b>{count}/2</b>."
+                    "\nKeyingi ogohlantirishda guruhdan bloklanadi.")
+        if reason:
+            text += f"\n📝 Sabab: {html.escape(reason[:300])}"
+        await message.answer(text)
+    except ValueError as exc:
+        await message.answer(html.escape(str(exc)))
+    except Exception as exc:
+        logging.warning("Moderatsiya buyrug‘i bajarilmadi: %s", exc)
+        await message.answer("Buyruq bajarilmadi. Foydalanuvchi IDsi va botning guruh huquqlarini tekshiring.")
+
+
 # --- YORDAM KOMANDASI ---
 @dp.message(Command("yordam", "help"))
 async def help_command(message: types.Message):
@@ -2091,6 +2183,9 @@ ID o‘rniga savdo raqami yoki qatnashchi Telegram IDsini yozing.
 Yoki qatnashchi/chek/savdo xabariga reply qilib buyruq yuboring.
 \U0001f4ca <code>/holat</code> - savdolar holati
 <code>/yordam</code> - qo‘llanma
+<code>/ogohlantirish USER_ID [sabab]</code> yoki <code>/warn</code> — ogohlantirish; 2 tasidan keyin guruhdan ban.
+<code>/ban USER_ID [sabab]</code> yoki <code>/cheklash</code> — guruhdan darhol bloklash.
+Bu buyruqlarni foydalanuvchining xabariga reply qilib ham yuborish mumkin.
 Shaxsiy chatdagi <code>/bekor</code> faqat o‘z shaklingiz yoki hali boshlanmagan taklifingizni bekor qiladi.
 """
     if not message.from_user or message.from_user.id not in ADMINS:

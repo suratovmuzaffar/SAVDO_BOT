@@ -25,6 +25,7 @@ class TelegramSession(BaseSession):
         super().__init__()
         self.calls = []
         self.promotion_rights = True
+        self.restriction_rights = True
         self.member_roles = {}
         self.no_promotion_users = set()
         self.titles = {}
@@ -49,12 +50,17 @@ class TelegramSession(BaseSession):
             return SimpleNamespace(
                 status=role,
                 can_promote_members=self.promotion_rights and method.user_id not in self.no_promotion_users,
+                can_restrict_members=self.restriction_rights,
                 can_be_edited=True,
                 custom_title=self.titles.get(method.user_id),
                 user=User(id=method.user_id, is_bot=False, first_name=f"User {method.user_id}"),
             )
         if name == "CreateChatInviteLink":
             return SimpleNamespace(invite_link="https://t.me/+test_created_invite")
+        if name == "BanChatMember":
+            self.member_roles[method.user_id] = "kicked"
+            self.titles.pop(method.user_id, None)
+            return True
         if name == "PromoteChatMember":
             self.member_roles[method.user_id] = "administrator" if method.can_manage_chat else "member"
             if method.can_promote_members:
@@ -238,7 +244,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token = await self.make_open_invite(creator=33)
         snapshot = copy.deepcopy((self.app.savdo_ma_lumotlari, self.app.trade_invites, self.app.allowed_groups))
         commands = ("boshlash 11 22 50000", "end 1", "tugatish 1", "cancel 1", "tushmadi 1",
-                    "confirm 1", "tushdi 1", "status", "holat", "help", "yordam", "bekor", "id", "unknown")
+                    "confirm 1", "tushdi 1", "status", "holat", "help", "yordam", "bekor", "id", "unknown",
+                    "warn 11", "ogohlantirish 11", "ban 11", "cheklash 11")
         for role in ("member", "administrator", "creator"):
             self.session.member_roles[44] = role
             for chat_id in (44, self.session.group.id):
@@ -280,6 +287,92 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.app.trade_drafts[11], before)
         await self.send(self.app.TRADE_CANCEL, user_id=11, chat_id=11)
         self.assertNotIn(11, self.app.trade_drafts)
+
+    async def test_warn_reply_persists_and_second_warning_bans(self):
+        self.setup_trade_group()
+        reply = self.message("salom", chat_id=self.session.group.id, user_id=11)
+        command = self.message("/warn <spam>", chat_id=self.session.group.id).model_copy(update={"reply_to_message": reply})
+        await self.feed(message=command)
+        self.assertEqual(self.app.group_warnings[str(self.session.group.id)]["11"]["count"], 1)
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertIn("&lt;spam&gt;", self.replies()[-1].text)
+        self.app.group_warnings.clear()
+        self.app.load_state()
+        await self.send("/ogohlantirish 11", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "kicked")
+        record = self.app.group_warnings[str(self.session.group.id)]["11"]
+        self.assertEqual(record["count"], 2)
+        self.assertTrue(record["banned"])
+        self.assertFalse(record["pending_ban"])
+        self.assertIn("2/2", self.replies()[-1].text)
+
+    async def test_ban_and_cheklash_immediately_block_and_private_command_does_not(self):
+        self.setup_trade_group()
+        await self.send("/ban 11")
+        self.assertEqual(self.session.member_roles[11], "member")
+        for command, user_id in (("/ban 11", 11), ("/cheklash 22", 22)):
+            await self.send(command, chat_id=self.session.group.id)
+            self.assertEqual(self.session.member_roles[user_id], "kicked")
+            self.assertTrue(self.app.group_warnings[str(self.session.group.id)][str(user_id)]["banned"])
+
+    async def test_warning_counts_are_separate_per_group(self):
+        self.setup_trade_group()
+        other = -1004444444444
+        self.app.allowed_groups.add(other)
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        await self.send("/warn 11", chat_id=other)
+        self.assertEqual(self.app.group_warnings[str(self.session.group.id)]["11"]["count"], 1)
+        self.assertEqual(self.app.group_warnings[str(other)]["11"]["count"], 1)
+        self.assertEqual(self.session.member_roles[11], "member")
+
+    async def test_moderation_requires_bot_rights_and_protects_permanent_admins(self):
+        self.setup_trade_group()
+        self.session.restriction_rights = False
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        self.assertFalse(self.app.group_warnings)
+        self.assertIn("huquq", self.replies()[-1].text)
+        self.session.restriction_rights = True
+        self.session.member_roles.update({33: "creator", 44: "administrator"})
+        for user_id in (1, 2, 123456789, 33, 44):
+            await self.send(f"/ban {user_id}", chat_id=self.session.group.id)
+        self.assertFalse(any(m.__class__.__name__ == "BanChatMember" for m in self.session.calls))
+
+    async def test_failed_ban_preserves_two_warnings_and_can_be_retried(self):
+        self.setup_trade_group()
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        original = self.session.make_request
+        async def fail_ban(bot, method, timeout=None):
+            if method.__class__.__name__ == "BanChatMember":
+                raise OSError("simulated ban failure")
+            return await original(bot, method, timeout)
+        self.session.make_request = fail_ban
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        record = self.app.group_warnings[str(self.session.group.id)]["11"]
+        self.assertEqual(record["count"], 2)
+        self.assertFalse(record["banned"])
+        self.assertTrue(record["pending_ban"])
+        self.assertIn("bajarilmadi", self.replies()[-1].text)
+        self.session.make_request = original
+        await self.send("/ban 11", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "kicked")
+        self.assertTrue(self.app.group_warnings[str(self.session.group.id)]["11"]["banned"])
+
+    async def test_moderation_save_failure_does_not_ban_or_add_warning(self):
+        self.setup_trade_group()
+        with patch.object(self.app, "save_state", return_value=False):
+            await self.send("/ban 11", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "member")
+        self.assertNotIn("11", self.app.group_warnings[str(self.session.group.id)])
+        self.assertFalse(any(m.__class__.__name__ == "BanChatMember" for m in self.session.calls))
+
+    async def test_trade_temporary_admin_can_be_banned_without_closing_trade(self):
+        self.setup_trade_group()
+        key = await self.open_trade()
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        await self.send("/warn 11", chat_id=self.session.group.id)
+        self.assertEqual(self.session.member_roles[11], "kicked")
+        self.assertEqual(self.app.savdo_ma_lumotlari[key]["status"], self.app.STATUS_PAYING)
+        self.assertIn("Faol savdosi bor", self.replies()[-1].text)
 
     async def test_start_uses_persistent_reply_keyboard_for_env_admin(self):
         await self.send("/start")
