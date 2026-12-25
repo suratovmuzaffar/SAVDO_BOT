@@ -653,7 +653,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("👥 Savdo guruh:", card.text)
         self.assertIn("👥 Savdo guruh:", shared_text)
         self.assertIn("https://t.me/savdo_test_group", shared_text)
-        self.assertEqual(len(card.reply_markup.inline_keyboard), 1)
+        self.assertEqual(len(card.reply_markup.inline_keyboard), 2)
         self.assertTrue(shared_text.endswith(f"https://t.me/test_bot?start=join_{token}"))
         self.assertIn(token, json.loads(self.app.state_path.read_text(encoding="utf-8"))["trade_invites"])
 
@@ -686,9 +686,9 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_invite_cannot_be_used_and_other_user_cannot_cancel_it(self):
         self.setup_trade_group()
         token = await self.make_invite()
-        await self.send(self.app.INVITE_CANCEL, chat_id=22, user_id=22)
+        await self.send("/bekor", chat_id=22, user_id=22)
         self.assertEqual(self.app.trade_invites[token]["status"], "waiting")
-        await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
+        await self.send("/bekor", chat_id=11, user_id=11)
         self.assertEqual(self.app.trade_invites[token]["status"], "cancelled")
         await self.send(f"/start join_{token}", chat_id=22, user_id=22)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})
@@ -750,7 +750,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         token = await self.make_invite()
         await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
         self.assertEqual(len(self.app.trade_invites), 1)
-        await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
+        await self.send("/bekor", chat_id=11, user_id=11)
         new_token = await self.make_invite()
         self.assertNotEqual(token, new_token)
         self.assertEqual(self.app.trade_invites[token]["trade_number"], 1)
@@ -814,7 +814,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("100 000 so‘m", card.text)
                 self.assertIn(token, card.reply_markup.inline_keyboard[0][0].url)
                 self.assertNotIn(11, self.app.trade_drafts)
-                await self.send(self.app.INVITE_CANCEL, chat_id=11, user_id=11)
+                await self.send("/bekor", chat_id=11, user_id=11)
 
     async def test_one_som_is_accepted_on_first_message(self):
         self.setup_trade_group()
@@ -893,7 +893,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.make_invite()
         card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
         self.assertIn('href="https://t.me/+test_created_invite"', card.text)
-        await self.send(self.app.INVITE_VIEW, chat_id=11, user_id=11)
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
         calls = [m for m in self.session.calls if m.__class__.__name__ == "CreateChatInviteLink"]
         self.assertEqual(len(calls), 1)
 
@@ -950,6 +950,56 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         await self.send(f"/start join_{token}", chat_id=user_id, user_id=user_id)
         await self.send(self.app.TRADE_BUYER if role == "buyer" else self.app.TRADE_SELLER, chat_id=user_id, user_id=user_id)
 
+    async def press_invite_cancel(self, token, user_id=11):
+        await self.feed(callback_query=CallbackQuery(
+            id=f"cancel-{user_id}-{self.update_id}", from_user=self.message(user_id=user_id).from_user,
+            chat_instance="private", message=self.message("card", chat_id=user_id),
+            data=f"invite_cancel:{token}",
+        ))
+
+    async def test_cancel_button_invalidates_cards_and_links_and_rejects_other_users(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite()
+        invite = self.app.trade_invites[token]
+        await self.send(self.app.TRADE_START, chat_id=11, user_id=11)
+        self.assertEqual(len(invite["cards"]), 2)
+        await self.send("/start", chat_id=11, user_id=11)
+        labels = [b.text for row in self.replies()[-1].reply_markup.keyboard for b in row]
+        self.assertEqual(labels, [self.app.TRADE_START])
+        await self.press_invite_cancel(token, user_id=22)
+        self.assertEqual(invite["status"], "waiting")
+        await self.send(f"/start join_{token}", chat_id=22, user_id=22)
+        self.app.trade_invites.clear()
+        self.app.load_state()
+        invite = self.app.trade_invites[token]
+        await self.press_invite_cancel(token)
+        self.assertEqual(invite["status"], "cancelled")
+        removed = [m for m in self.session.calls if m.__class__.__name__ == "EditMessageReplyMarkup"]
+        self.assertEqual(len(removed), 2)
+        self.assertTrue(all(not m.reply_markup.inline_keyboard for m in removed))
+        await self.send(self.app.TRADE_BUYER, chat_id=22, user_id=22)
+        await self.select_open_role(token, 33, "seller")
+        self.assertEqual(self.app.savdo_ma_lumotlari, {})
+        await self.press_invite_cancel(token)
+        self.assertEqual(invite["status"], "cancelled")
+
+    async def test_started_trade_disables_invite_buttons_and_cannot_be_cancelled_by_them(self):
+        self.setup_trade_group()
+        token = await self.make_open_invite()
+        await self.select_open_role(token, 11, "seller")
+        await self.select_open_role(token, 22, "buyer")
+        invite = self.app.trade_invites[token]
+        self.assertEqual(invite["status"], "joined")
+        removed = [m for m in self.session.calls if m.__class__.__name__ == "EditMessageReplyMarkup"]
+        self.assertTrue(removed)
+        self.assertEqual(removed[-1].message_id, invite["cards"][0]["message_id"])
+        await self.press_invite_cancel(token)
+        await self.select_open_role(token, 33, "buyer")
+        self.assertEqual(invite["status"], "joined")
+        self.assertEqual(invite["participants"], {"seller": 11, "buyer": 22})
+        self.assertEqual(len(self.app.savdo_ma_lumotlari), 1)
+        self.assertEqual(self.app.savdo_ma_lumotlari[(self.session.group.id, 1)]["status"], self.app.STATUS_PAYING)
+
     async def test_shared_link_defers_claim_and_shows_only_available_reply_roles(self):
         self.setup_trade_group()
         token = await self.make_open_invite()
@@ -958,7 +1008,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("✨ SAVDO #1 ⚪️ CHAQIRUVDA", card.text)
         self.assertNotIn("Rolingiz", card.text)
         self.assertTrue(card.text.endswith(f"https://t.me/test_bot?start=join_{token}"))
-        self.assertEqual(len(card.reply_markup.inline_keyboard), 1)
+        self.assertEqual(len(card.reply_markup.inline_keyboard), 2)
         await self.send(f"/start join_{token}", chat_id=11, user_id=11)
         self.assertIsInstance(self.replies()[-1].reply_markup, ReplyKeyboardMarkup)
         labels = [b.text for row in self.replies()[-1].reply_markup.keyboard for b in row]
@@ -1048,8 +1098,8 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("role_tokens", invite)
         card = [m for m in self.replies() if "CHAQIRUVDA" in m.text][-1]
         buttons = [row[0] for row in card.reply_markup.inline_keyboard]
-        self.assertEqual([b.text for b in buttons], ["📤 Sherikka yuborish"])
-        for button in buttons:
+        self.assertEqual([b.text for b in buttons], ["📤 Sherikka yuborish", "❌ Bekor qilish"])
+        for button in buttons[:1]:
             text = parse_qs(urlparse(button.url).query)["text"][0]
             self.assertTrue(text.startswith("✨ SAVDO #1 ⚪️ CHAQIRUVDA"))
             self.assertNotIn("Rolingiz", text)
@@ -1129,7 +1179,7 @@ class AdminAccessTests(unittest.IsolatedAsyncioTestCase):
         self.setup_trade_group()
         root = await self.make_admin_invite()
         invite = self.app.trade_invites[root]
-        await self.send(self.app.INVITE_CANCEL)
+        await self.send("/bekor")
         for role, user_id in (("buyer", 22), ("seller", 11)):
             await self.send("/start join_" + invite["role_tokens"][role], chat_id=user_id, user_id=user_id)
         self.assertEqual(self.app.savdo_ma_lumotlari, {})

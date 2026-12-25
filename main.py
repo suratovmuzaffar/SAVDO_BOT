@@ -139,8 +139,6 @@ invite_role_choices = {}
 trade_invites = {}
 invite_locks = {}
 INVITE_TTL_SECONDS = 1800
-INVITE_VIEW = "🔗 Taklif havolam"
-INVITE_CANCEL = "🗑 Taklifni bekor qilish"
 TRADE_START = "🛍 Savdo boshlash"
 ADMIN_TRADE_START = "🛍 Savdo boshlash (Admin)"
 TRADE_CANCEL = "❌ Bekor qilish"
@@ -861,8 +859,6 @@ def admin_home_keyboard() -> ReplyKeyboardMarkup:
 
 def home_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     rows = [[TRADE_START]]
-    if active_invite(user_id):
-        rows.extend([[INVITE_VIEW], [INVITE_CANCEL]])
     if user_id in ADMINS:
         rows.append([ADMIN_SETTINGS])
     return admin_keyboard(rows)
@@ -945,6 +941,8 @@ async def create_trade(
         if previous_invite is not None:
             trade_invites[invite_token] = previous_invite
         raise ValueError("Savdoni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
+    if invite_token:
+        await disable_invite_buttons(invite_token)
     await activate_trade(message, deal_key)
     return deal_key
 
@@ -1013,13 +1011,53 @@ async def show_invite_link(message: types.Message, token: str, user_id: int):
         )
     shared_text = f"{header}\n\n{body()}"
     share_url = "https://t.me/share/url?" + urlencode({"url": "", "text": shared_text})
-    await message.answer(
+    sent = await message.answer(
         f"<b>{header}</b>\n\n{body(True)}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="📤 Sherikka yuborish", url=share_url),
-        ]]),
+        ], [InlineKeyboardButton(text="❌ Bekor qilish", callback_data=f"invite_cancel:{token}")]]),
         disable_web_page_preview=True,
     )
+    invite.setdefault("cards", []).append({"chat_id": sent.chat.id, "message_id": sent.message_id})
+    if not save_state():
+        logging.warning("Taklif xabari manzili saqlanmadi (trade=%s)", invite["trade_number"])
+    if invite["status"] != "waiting" or invite["expires_at"] <= time.time():
+        await disable_invite_buttons(token)
+
+
+async def disable_invite_buttons(token: str):
+    """Barcha yuborilgan asl taklif kartalaridan ikkala tugmani olib tashlaydi."""
+    for card in trade_invites[token].get("cards", []):
+        try:
+            await bot.edit_message_reply_markup(chat_id=card["chat_id"], message_id=card["message_id"],
+                                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]))
+        except Exception as exc:
+            logging.warning("Taklif tugmalarini o‘chirib bo‘lmadi: %s", exc)
+
+
+async def cancel_invite(token: str, user_id: int) -> str:
+    async with invite_locks.setdefault(token, asyncio.Lock()):
+        invite = trade_invites.get(token)
+        if not invite or invite["created_by"] != user_id:
+            return "Bu taklifni faqat uni yaratgan foydalanuvchi bekor qila oladi."
+        if invite["status"] != "waiting" or invite["expires_at"] <= time.time():
+            await disable_invite_buttons(token)
+            return "Bu taklif allaqachon yopilgan."
+        invite["status"] = "cancelled"
+        if not save_state():
+            invite["status"] = "waiting"
+            return "Taklifni bekor qilishni saqlab bo‘lmadi. Qayta urinib ko‘ring."
+        await disable_invite_buttons(token)
+        return "Taklif havolasi bekor qilindi."
+
+
+@dp.callback_query(F.data.startswith("invite_cancel:"))
+async def cancel_invite_callback(call: types.CallbackQuery):
+    if not call.message or call.message.chat.type != "private":
+        return
+    token = (call.data or "").split(":", 1)[1]
+    text = await cancel_invite(token, call.from_user.id)
+    await call.answer(text, show_alert=True)
 
 
 async def get_trade_group_url(chat_id: int) -> str | None:
@@ -1267,26 +1305,6 @@ async def retry_invite_join(call: types.CallbackQuery):
     await join_trade_invite(call.message, call.from_user, (call.data or "").split(":", 1)[1])
 
 
-@dp.message(F.chat.type == "private", F.text.in_({INVITE_VIEW, INVITE_CANCEL}))
-async def manage_trade_invite(message: types.Message):
-    user_id = message.from_user.id
-    existing = active_invite(user_id)
-    if not existing:
-        return await message.answer("Sizda sherik kutilayotgan faol taklif yo‘q.", reply_markup=home_keyboard(user_id))
-    token, invite = existing
-    if message.text == INVITE_VIEW:
-        return await show_invite_link(message, token, user_id)
-    async with invite_locks.setdefault(token, asyncio.Lock()):
-        invite = trade_invites[token]
-        if invite["status"] != "waiting":
-            return await message.answer("Sherik allaqachon qo‘shilgan. Savdoni guruhda admin boshqaradi.", reply_markup=home_keyboard(user_id))
-        invite["status"] = "cancelled"
-        if not save_state():
-            invite["status"] = "waiting"
-            return await message.answer("Taklifni bekor qilishni saqlab bo‘lmadi. Qayta urinib ko‘ring.")
-    await message.answer("Taklif havolasi bekor qilindi.", reply_markup=home_keyboard(user_id))
-
-
 async def show_trade_step(message: types.Message, draft: dict):
     step = draft["step"]
     if step == "group":
@@ -1332,7 +1350,9 @@ async def cancel_private_trade(message: types.Message):
         invite_role_choices.pop(message.from_user.id, None)
         return await message.answer("Asosiy menyu:", reply_markup=home_keyboard(message.from_user.id))
     if message.from_user.id not in trade_drafts and active_invite(message.from_user.id):
-        return await manage_trade_invite(message.model_copy(update={"text": INVITE_CANCEL}))
+        token = active_invite(message.from_user.id)[0]
+        text = await cancel_invite(token, message.from_user.id)
+        return await message.answer(text, reply_markup=home_keyboard(message.from_user.id))
     trade_drafts.pop(message.from_user.id, None)
     await message.answer("Savdo ochish bekor qilindi.", reply_markup=home_keyboard(message.from_user.id))
 
@@ -1401,7 +1421,7 @@ async def private_trade_message(message: types.Message):
             return await message.answer(html.escape(str(exc)), reply_markup=wizard_keyboard())
         except Exception:
             logging.exception("Shaxsiy chatdan savdo ochishda xato")
-            return await message.answer("Taklifni yaratishda xato yuz berdi. «Taklif havolam» tugmasini tekshiring yoki qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
+            return await message.answer("Taklifni yaratishda xato yuz berdi. Qayta urinib ko‘ring.", reply_markup=home_keyboard(user_id))
         trade_drafts.pop(user_id, None)
         await message.answer("✅ Taklif tayyor. Asosiy menyuga qaytdingiz.", reply_markup=home_keyboard(user_id))
         await show_invite_link(message, token, user_id)
